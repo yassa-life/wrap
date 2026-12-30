@@ -7,16 +7,26 @@ import android.os.storage.StorageManager
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.wrap.*
 import app.wrap.link.Core
@@ -30,7 +40,6 @@ import java.text.DateFormat
 import java.util.Date
 
 private val ROOT: File get() = Environment.getExternalStorageDirectory()
-private data class Row1(val file: File, val dir: Boolean, val size: Long, val time: Long)
 
 private fun openFile(c: Context, f: File) {
     val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
@@ -45,49 +54,98 @@ fun FilesScreen() {
     val c = LocalContext.current; val nav = LocalNav.current
     val ok = live(0, allFiles()) { allFiles() }.value
     if (!ok) return Page("Files") { NeedAccess("To browse, clean and send folders, Wrap needs \"All files access\". It is used only for what you choose here.", "Allow file access") { askAllFiles(c) } }
-    var dir by remember { mutableStateOf(ROOT) }; var hidden by remember { mutableStateOf(false) }; var query by remember { mutableStateOf<String?>(null) }
+    var dir by remember { mutableStateOf(ROOT) }; var hidden by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(setOf<File>()) }; var clip by remember { mutableStateOf<Pair<Set<File>, Boolean>?>(null) }; var tick by remember { mutableIntStateOf(0) }
-    var ask by remember { mutableStateOf<Triple<String, String, (String) -> Unit>?>(null) }; var confirmMove by remember { mutableStateOf(false) }
-    val list by produceState(emptyList<Row1>(), dir, hidden, query, tick) {
-        val q = query?.trim().orEmpty(); if (q.isNotEmpty()) delay(300)
+    var ask by remember { mutableStateOf<Triple<String, String, (String) -> Unit>?>(null) }
+    var find by remember { mutableStateOf(Find()) }; var order by remember { mutableStateOf(Order.NAME) }; var showIndex by remember { mutableStateOf(false) }
+    val index = remember { FileIndex.of(c) }; val busy by index.busy.collectAsState(); val at by index.at.collectAsState()
+    LaunchedEffect(Unit) { index.refresh() }
+    val hits by produceState(Hits(emptyList(), 0, 0), dir, hidden, find, order, tick, at) {
+        if (find.text.isNotBlank()) delay(200)
         value = withContext(Dispatchers.IO) {
-            val src = if (q.isEmpty()) dir.listFiles().orEmpty().asSequence() else dir.walkTopDown().onEnter { hidden || !it.name.startsWith(".") || it == dir }.filter { it != dir && it.name.contains(q, true) }.take(500)
-            src.filter { hidden || !it.name.startsWith(".") }.map { Row1(it, it.isDirectory, it.length(), it.lastModified()) }.sortedWith(compareBy({ !it.dir }, { it.file.name.lowercase() })).toList()
+            if (find.on) index.find(dir, find, order, hidden)
+            else dir.listFiles().orEmpty().filter { hidden || !it.name.startsWith(".") }.map { Hit(it, it.isDirectory, it.length(), it.lastModified()) }.sortedWith(compareBy<Hit> { !it.dir }.then(when (order) { Order.NAME -> compareBy { it.file.name.lowercase() }; Order.NEW -> compareByDescending { it.time }; Order.LARGE -> compareByDescending { it.size } })).let { Hits(it, it.size, 0) }
         }
     }
-    val change = { done: String, f: () -> Unit -> nav.act(done) { withContext(Dispatchers.IO) { f() }; picked = emptySet(); tick++ } }
-    val send = { mv: Boolean -> val p = picked.map { it.path }; nav.act { val n = Core.ask("send", "paths" to p, "move" to mv).getInt("queued"); picked = emptySet(); nav.say("$n ${if (n == 1) "file" else "files"} queued") } }
-    BackHandler(picked.isNotEmpty() || query != null || dir != ROOT) { when { picked.isNotEmpty() -> picked = emptySet(); query != null -> query = null; else -> dir = dir.parentFile ?: ROOT } }
+    val list = hits.rows
+    val change = { done: String, f: () -> Unit -> nav.act(done) { withContext(Dispatchers.IO) { f() }; picked = emptySet(); tick++; index.refresh(true) } }
+    var asking by remember { mutableStateOf<Pair<List<File>, Boolean>?>(null) }; var photo by remember { mutableStateOf<File?>(null) }
+    var view by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { runCatching { view = Core.ask("setting", "k" to "ui_view").optString("v").toIntOrNull()?.coerceIn(0, 2) ?: 0 } }
+    if (showIndex) IndexAsk(index, { showIndex = false }) { dir = ROOT; find = it; order = if (it.age != Age.ANY) Order.NEW else Order.LARGE; showIndex = false }
+    asking?.let { (f, mv) -> SendAsk(f, mv, { asking = null }) { picked = emptySet() } }
+    photo?.let { f -> PhotoView(f, { photo = null }, { asking = listOf(f) to false; photo = null }) { runCatching { openFile(c, f) }.onFailure { nav.say("No app can open this file") } } }
+    BackHandler(picked.isNotEmpty() || find.on || dir != ROOT) { when { picked.isNotEmpty() -> picked = emptySet(); find.on -> find = Find(); else -> dir = dir.parentFile ?: ROOT } }
     ask?.let { (title, start, then) -> var t by remember(title) { mutableStateOf(start) }
         AlertDialog({ ask = null }, { TextButton({ ask = null; then(t.trim()) }, enabled = t.isNotBlank() && '/' !in t && t.trim() !in setOf(".", "..")) { Text("OK") } }, dismissButton = { TextButton({ ask = null }) { Text("Cancel") } }, title = { Text(title) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) }) }
-    if (confirmMove) AlertDialog({ confirmMove = false }, { TextButton({ confirmMove = false; send(true) }) { Text("Move") } }, dismissButton = { TextButton({ confirmMove = false }) { Text("Cancel") } }, title = { Text("Move to laptop?") }, text = { Text("Each file is deleted from this phone after the laptop confirms it arrived intact.") })
     Column(Modifier.fillMaxSize().padding(horizontal = look.gap)) {
         Header(if (picked.isNotEmpty()) "${picked.size} chosen" else if (dir == ROOT) "Files" else dir.name, if (dir != ROOT || picked.isNotEmpty()) ({ if (picked.isNotEmpty()) picked = emptySet() else dir = dir.parentFile ?: ROOT }) else null) {
-            if (picked.isNotEmpty()) TextButton({ picked = list.map { it.file }.toSet() }) { Text("All") } else TextButton({ query = if (query == null) "" else null }) { Text(if (query == null) "Search" else "Close") }
+            if (picked.isNotEmpty()) TextButton({ picked = list.map { it.file }.toSet() }) { Text("All") } else TextButton({ showIndex = true }) { Text("Index") }
         }
-        query?.let { OutlinedTextField(it, { q -> query = q }, Modifier.fillMaxWidth().padding(bottom = 8.dp), label = { Text("Search in ${if (dir == ROOT) "phone storage" else dir.name}") }, singleLine = true) }
+        OutlinedTextField(find.text, { find = find.copy(text = it) }, Modifier.fillMaxWidth(), placeholder = { Text("Search ${if (dir == ROOT) "all files" else "in ${dir.name}"}", maxLines = 1, overflow = TextOverflow.Ellipsis) }, trailingIcon = if (find.on) ({ TextButton({ find = Find() }) { Text("Clear") } }) else null, singleLine = true, shape = look.shape)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+            Choice(listOf(null) + Kind.entries, find.kind, { it?.label ?: "Any type" }) { find = find.copy(kind = it) }
+            Choice(Age.entries, find.age, { it.label }) { find = find.copy(age = it) }
+            Choice(Least.entries, find.least, { it.label }) { find = find.copy(least = it) }
+            Choice(Order.entries, order, { it.label }) { order = it }
+        }
+        if (find.on) Note((if (hits.count == 1) "1 item" else "%,d items".format(hits.count)) + ", " + size(hits.bytes) + (if (hits.count > FileIndex.SHOWN) ". Showing the first %,d".format(FileIndex.SHOWN) else "") + (if (busy) ". Updating the index" else ""), Modifier.padding(bottom = 8.dp))
         if (picked.isNotEmpty()) FlowRow(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            Act("Copy to laptop", icon("send"), strong = true) { send(false) }; Act("Move to laptop") { confirmMove = true }
+            Act("Copy to laptop", icon("send"), strong = true) { asking = picked.toList() to false }; Act("Move to laptop") { asking = picked.toList() to true }
             Act("Copy") { clip = picked to false; picked = emptySet() }; Act("Cut") { clip = picked to true; picked = emptySet() }
             if (picked.size == 1) Act("Rename") { val f = picked.first(); ask = Triple("Rename", f.name) { n -> change("Renamed") { val to = File(f.parentFile, n); if (to.exists()) throw WrapError("That name is taken"); if (!f.renameTo(to)) throw WrapError("Could not rename") } } }
             Act("Trash") { val p = picked; change("Moved to trash. Restore it from Cleaner.") { val t = Trash(ROOT); val now = System.currentTimeMillis(); p.forEach { t.put(it, now) } } }
-        } else Row(verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(hidden, { hidden = !hidden }, { Text("Hidden items") }); Spacer(Modifier.width(8.dp)); AssistChip({ ask = Triple("New folder", "") { n -> change("Folder created") { if (!File(dir, n).mkdir()) throw WrapError("Could not create that folder") } } }, { Text("New folder") })
-            clip?.let { (files, cut) -> Spacer(Modifier.width(8.dp)); AssistChip({ clip = null; val d = dir; change(if (cut) "Moved" else "Copied") {
+        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(hidden, { hidden = !hidden }, { Text("Hidden items") }); AssistChip({ ask = Triple("New folder", "") { n -> change("Folder created") { if (!File(dir, n).mkdir()) throw WrapError("Could not create that folder") } } }, { Text("New folder") })
+            AssistChip({ view = (view + 1) % 3; nav.act { Core.ask("setting", "k" to "ui_view", "v" to "$view") } }, { Text(listOf("View: list", "View: medium", "View: large")[view]) })
+            clip?.let { (files, cut) -> AssistChip({ clip = null; val d = dir; change(if (cut) "Moved" else "Copied") {
                 files.forEach { f -> if (d.canonicalFile.startsWith(f.canonicalFile)) throw WrapError("A folder cannot go inside itself"); val to = freeName(d, f.name)
                     if (cut) { if (f.parentFile != d && !f.renameTo(to)) throw WrapError("Could not move ${f.name}") } else if (!f.copyRecursively(to)) throw WrapError("Could not copy ${f.name}") } } }, { Text("Paste ${files.size}") }) }
         }
-        LazyColumn(Modifier.weight(1f)) {
-            if (list.isEmpty()) item { Note(if (query.isNullOrBlank()) "This folder is empty, or only has hidden items." else "Nothing found.", Modifier.padding(vertical = 20.dp)) }
+        LazyVerticalGrid(when (view) { 0 -> GridCells.Fixed(1); 1 -> GridCells.Adaptive(100.dp); else -> GridCells.Adaptive(160.dp) }, Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(if (view == 0) 0.dp else 8.dp)) {
+            if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Note(if (!find.on) "This folder is empty, or only has hidden items." else if (at == 0L && busy) "Making the index. The first time takes a little longer." else "Nothing found.", Modifier.padding(vertical = 20.dp)) }
             items(list, key = { it.file.path }) { r ->
                 val on = r.file in picked; val flip = { picked = if (on) picked - r.file else picked + r.file }
-                Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = flip) { if (picked.isNotEmpty()) flip() else if (r.dir) { dir = r.file; query = null } else runCatching { openFile(c, r.file) }.onFailure { nav.say("No app can open this file") } }, verticalAlignment = Alignment.CenterVertically) {
-                    Line(r.file.name, "", (if (r.dir) "Folder" else size(r.size)) + ", " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(r.time)), { Icon(icon(if (r.dir) "folder" else "file"), null, tint = if (r.dir) look.accent else look.dim) }, Modifier.weight(1f))
+                val touch = Modifier.fillMaxWidth().combinedClickable(onLongClick = flip) { when {
+                    picked.isNotEmpty() -> flip()
+                    r.dir -> { dir = r.file; find = Find() }
+                    isPhoto(r.file) -> photo = r.file
+                    else -> runCatching { openFile(c, r.file) }.onFailure { nav.say("No app can open this file") }
+                } }
+                if (view == 0) Row(touch, verticalAlignment = Alignment.CenterVertically) {
+                    Line(r.file.name, "", (if (r.dir) "Folder" else size(r.size)) + ", " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(r.time)) + if (find.on) ", in ${r.file.parentFile?.name?.takeIf { r.file.parentFile != ROOT } ?: "phone storage"}" else "", { Thumb(r.file, r.time, r.dir, Modifier.size(44.dp)) }, Modifier.weight(1f))
                     if (picked.isNotEmpty()) Checkbox(on, { flip() })
+                } else Column(touch) {
+                    Box { Thumb(r.file, r.time, r.dir, Modifier.fillMaxWidth().aspectRatio(1f), if (view == 1) 300 else 500); if (picked.isNotEmpty()) Checkbox(on, { flip() }, Modifier.align(Alignment.TopEnd)) }
+                    Text(r.file.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, fontSize = 13.sp); if (!r.dir) Note(size(r.size))
                 }
             }
         }
     }
+}
+
+@Composable
+private fun <T> Choice(all: List<T>, at: T, label: (T) -> String, pick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(at != all[0], { open = true }, { Text(label(at)) })
+        DropdownMenu(open, { open = false }) { all.forEach { DropdownMenuItem({ Text(label(it)) }, { open = false; pick(it) }) } }
+    }
+}
+
+/** What is on the phone, by type. Tapping a line shows those files. */
+@Composable
+private fun IndexAsk(index: FileIndex, close: () -> Unit, show: (Find) -> Unit) {
+    val busy by index.busy.collectAsState(); val at by index.at.collectAsState()
+    val all by produceState(emptyMap<Kind, Pair<Int, Long>>(), at) { value = withContext(Dispatchers.IO) { index.totals() } }
+    val new by produceState(null as Hits?, at) { value = withContext(Dispatchers.IO) { index.find(ROOT, Find(age = Age.WEEK), Order.NEW, false) } }
+    AlertDialog(close, { TextButton(close) { Text("Close") } }, dismissButton = { TextButton({ index.refresh(true) }, enabled = !busy) { Text("Update now") } }, title = { Text("File index") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Note(if (busy) "Updating" else if (at == 0L) "Not made yet" else "Updated " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at)))
+            new?.let { Line("New or changed", size(it.bytes), "%,d in the last 7 days".format(it.count), modifier = Modifier.clickable { show(Find(age = Age.WEEK)) }) }
+            Kind.entries.forEach { k -> all[k]?.let { (n, b) -> Line(k.label, if (k == Kind.FOLDER) "" else size(b), "%,d".format(n), modifier = Modifier.clickable { show(Find(kind = k)) }) } }
+        }
+    })
 }
 
 @Composable

@@ -43,6 +43,23 @@ class LogicTest {
             assertThrows(java.io.IOException::class.java) { t.put(root, 7) }
         } finally { root.deleteRecursively(); outside.deleteRecursively() }
     }
+    @Test fun indexSearchIsExactAndStaysInTheFolder() {
+        val (w, a) = where("/s/Download", Find("50%  a_b", Kind.DOC, Age.DAY1, Least.M1), false, 2 * DAY)
+        assertEquals("path>? AND path<? AND name LIKE ? ESCAPE '\\' AND name LIKE ? ESCAPE '\\' AND kind=? AND size>=1000000 AND MAX(time,added)>=$DAY AND hidden=0", w)
+        assertEquals(listOf("/s/Download/", "/s/Download0", "%50\\%%", "%a\\_b%", "DOC"), a)
+        assertEquals(listOf(Kind.PHOTO, Kind.DOC, Kind.OTHER, Kind.OTHER), listOf("A.JPG", "x.tar.pdf", "noext", "jpg").map(::kindOf))
+    }
+    @Test fun indexSkipsPrivateFoldersAndMarksHidden() {
+        val root = Files.createTempDirectory("wrap").toFile()
+        try {
+            for (p in listOf("DCIM/a.jpg", ".x/b.txt", "Android/data/c", "Android/media/d", "$TRASH/1/e", "Download/Wrap/.wrap-part/f")) File(root, p).apply { parentFile!!.mkdirs(); writeText("12") }
+            val seen = HashMap<String, Boolean>(); var bytes = 0L; walk(root) { p, _, d, s, _, h -> bytes += s; if (!d) seen[File(p).relativeTo(root).invariantSeparatorsPath] = h }
+            assertEquals(mapOf("DCIM/a.jpg" to false, ".x/b.txt" to true, "Android/media/d" to false), seen); assertEquals(6, bytes)
+        } finally { root.deleteRecursively() }
+    }
+    @Test fun resizeKeepsTheShapeAndNeverEnlarges() {
+        assertEquals(1600 to 1200, fit(4000, 3000, 1600)); assertEquals(1200 to 1600, fit(3000, 4000, 1600)); assertNull(fit(1600, 900, 1600)); assertEquals(1080 to 1, fit(20000, 5, 1080))
+    }
     @Test fun riskNeedsMoreThanOneSign() {
         val p = "android.permission."
         assertEquals(Risk.LOW, judge(setOf(p + "RECORD_AUDIO"), emptySet(), false, 35).first)

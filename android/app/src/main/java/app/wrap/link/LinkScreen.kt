@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.Intent
 import app.wrap.Header
+import app.wrap.files.Thumb
+import java.io.File
 import app.wrap.LocalNav
 import app.wrap.live
 import app.wrap.power.Shell
@@ -139,6 +141,7 @@ private fun JobRow(j: JSONObject) {
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (j.getString("dir") == "in") "↓" else "↑", color = look.accent, fontSize = 18.sp)
+            Thumb(File(j.getString("path")), if (st == "done") 1 else 0, false, Modifier.padding(start = 10.dp).size(40.dp))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(j.getString("rel"), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Note(size(total) + "  ·  " + word + if (j.getBoolean("mv")) "  ·  move" else "")
