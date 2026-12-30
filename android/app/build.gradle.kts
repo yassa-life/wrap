@@ -13,6 +13,13 @@ android {
         versionName = "0.1"
         ndk { abiFilters += "arm64-v8a" }
     }
+    buildTypes {
+        release {
+            optimization { enable = true }
+            // shortcut: signed with this computer's debug key so it installs for testing, use your own upload key before publishing
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     buildFeatures { compose = true; aidl = true }
     packaging { jniLibs { excludes += "**/libiroh*.so" } } // cargo-ndk also copies these; libwrapcore.so already contains them
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

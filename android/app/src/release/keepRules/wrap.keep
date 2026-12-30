@@ -1,0 +1,5 @@
+# Started by Shizuku by class name.
+-keep class app.wrap.power.ShellService { <init>(); }
+# Stands in for a hidden Android class, so the name must match.
+-keep class android.content.IOnPrimaryClipChangedListener { *; }
+-keep class android.content.IOnPrimaryClipChangedListener$* { *; }
