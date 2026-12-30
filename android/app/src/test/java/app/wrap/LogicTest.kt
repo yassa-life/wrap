@@ -4,6 +4,7 @@ import android.app.usage.NetworkStats
 import android.app.usage.UsageEvents
 import app.wrap.files.*
 import app.wrap.monitor.*
+import app.wrap.measure.*
 import app.wrap.power.*
 import app.wrap.safety.*
 import org.junit.Assert.*
@@ -42,6 +43,19 @@ class LogicTest {
             assertThrows(java.io.IOException::class.java) { t.put(File(outside, "z").apply { writeText("z") }, 6) }; assertTrue(File(outside, "z").exists())
             assertThrows(java.io.IOException::class.java) { t.put(root, 7) }
         } finally { root.deleteRecursively(); outside.deleteRecursively() }
+    }
+    @Test fun distanceMaths() {
+        assertEquals("45.0 cm", app.wrap.measure.metres(.45f)); assertEquals("1.25 m", app.wrap.measure.metres(1.25f))
+        assertEquals(2f, app.wrap.measure.middle(listOf(9f, 1f, 2f))); assertNull(app.wrap.measure.middle(emptyList()))
+        // Simple camera at the origin looking down -Z: w = -z.
+        val m = FloatArray(16).also { it[0] = 1f; it[5] = 1f; it[11] = -1f }
+        val p = app.wrap.measure.toScreen(m, floatArrayOf(1f, 1f, -2f), 100f, 200f)!!
+        assertEquals(75f, p.x, .01f); assertEquals(50f, p.y, .01f); assertNull(app.wrap.measure.toScreen(m, floatArrayOf(0f, 0f, 1f), 100f, 200f))
+    }
+    @Test fun laserReadsTheMiddleInMetres() {
+        val seen = FloatArray(64) { if (it % 8 < 4) 2500f else 340f }; seen[27] = 717f; seen[35] = 755f // a real reading: the edge of something 34 cm away
+        assertEquals(.34f, laserMetres(seen)!!, .001f); assertEquals(.058f, laserMetres(FloatArray(64) { 58f })!!, .001f); assertEquals("5.8 cm", metres(.058f))
+        assertEquals(.15f, laserMetres(floatArrayOf(150f))!!, .001f); assertNull(laserMetres(FloatArray(0))); assertNull(laserMetres(FloatArray(64)))
     }
     @Test fun indexSearchIsExactAndStaysInTheFolder() {
         val (w, a) = where("/s/Download", Find("50%  a_b", Kind.DOC, Age.DAY1, Least.M1), false, 2 * DAY)

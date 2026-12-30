@@ -138,7 +138,7 @@ object Icons {
         "link" to "M3,5H15V14H3ZM17,8H21V19H17Z", "tools" to "M4,6H20V8H4ZM4,11H20V13H4ZM4,16H20V18H4Z", "send" to "M4,12L20,4L14,20L11,13Z",
         "clipboard" to "M6,5H9V3H15V5H18V21H6Z", "ping" to "M12,4A8,8 0 1 0 12,20A8,8 0 1 0 12,4ZM12,9A3,3 0 1 1 12,15A3,3 0 1 1 12,9Z", "usb" to "M9,3H15V9H18V15L14,18V21H10V18L6,15V9H9Z",
         "tether" to "M6,3H18V21H6ZM10,17H14V18H10Z", "cleaner" to "M7,4H17V8H7ZM5,10H19L17,21H7Z", "safety" to "M12,3L20,6V12C20,17 16,20 12,21C8,20 4,17 4,12V6Z",
-        "folder" to "M3,6H10L12,8H21V19H3Z", "file" to "M6,3H14L18,7V21H6Z", "back" to "M14,5L7,12L14,19", "sensors" to "M3,12H7L10,5L14,19L17,12H21",
+        "folder" to "M3,6H10L12,8H21V19H3Z", "file" to "M6,3H14L18,7V21H6Z", "distance" to "M3,8H21V16H3ZM7,8V11M11,8V12M15,8V11", "control" to "M5,3L5,18L9,14.5L11.5,20L14,19L11.5,13.5L17,13.5Z", "network" to "M4,10A12,12 0 0 1 20,10M7,13.5A7.5,7.5 0 0 1 17,13.5M10,17A3,3 0 0 1 14,17", "back" to "M14,5L7,12L14,19", "sensors" to "M3,12H7L10,5L14,19L17,12H21",
     )
     private val made = HashMap<String, ImageVector>()
     fun get(name: String, style: String): ImageVector = made.getOrPut("$name/$style") {

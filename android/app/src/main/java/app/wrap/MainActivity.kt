@@ -32,6 +32,7 @@ import app.wrap.link.Core
 import app.wrap.link.LinkScreen
 import app.wrap.link.LinkService
 import app.wrap.link.sendNewCopy
+import app.wrap.measure.DistanceScreen
 import app.wrap.monitor.HomeScreen
 import app.wrap.monitor.UsageScreen
 import app.wrap.power.AccessScreen
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
                         "cleaner" -> CleanerScreen()
                         "safety" -> SafetyScreen()
                         "sensors" -> SensorsScreen()
+                        "distance" -> DistanceScreen()
                         "design" -> DesignScreen()
                         "access" -> AccessScreen()
                     }
@@ -139,6 +141,7 @@ fun ToolsScreen() {
     Page("Tools") {
         listOf(
             Triple("sensors", "Sensors and hardware", "See every sensor and test it"),
+            Triple("distance", "Distance", "Measure with AR or the infrared laser"),
             Triple("cleaner", "Cleaner", "Duplicates, large files, old downloads"),
             Triple("safety", "App safety", "Apps from outside the Play Store"),
             Triple("design", "Design", "Colours, corners, cards, .wrap files"),
