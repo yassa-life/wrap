@@ -29,7 +29,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-enum class Risk(val label: String) { HIGH("Look closely"), MEDIUM("Be aware"), LOW("Nothing unusual") }
+enum class Risk(val label: String) { HIGH("Look closely"), MEDIUM("Be aware"), LOW("No risky permissions") }
 data class Checked(val pkg: String, val name: String, val source: String, val risk: Risk, val reasons: List<String>, val cert: String, val apk: String, val version: String)
 
 private const val P = "android.permission."

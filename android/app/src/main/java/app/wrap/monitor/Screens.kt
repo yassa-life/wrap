@@ -104,7 +104,7 @@ fun HomeScreen() {
                     Panel(onClick = { if (ok) nav.go("usage") else askUsage(c) }) {
                         Title("Data today")
                         if (!ok) Note("Tap to allow usage access")
-                        else { Big(size((r?.wifi ?: 0) + (r?.mobile ?: 0))); Note("Mobile ${size(r?.mobile ?: 0)}, hotspot ${size(r?.hotspot ?: 0)}") }
+                        else { Big(size(r?.run { wifi + mobile + hotspot } ?: 0)); Note("Mobile ${size(r?.mobile ?: 0)}, hotspot ${size(r?.hotspot ?: 0)}") }
                     }
                 }
                 "battery" -> {
@@ -222,7 +222,7 @@ private fun ScreenTab() {
         val max = list.firstOrNull()?.ms ?: 1
         items(list.take(50), key = { it.pkg }) { s ->
             val i = remember(s.pkg) { runCatching { appOf(c, c.packageManager.getApplicationInfo(s.pkg, 0).uid) }.getOrDefault(AppInfo(s.pkg, null, s.pkg)) }
-            Column(Modifier.padding(bottom = 6.dp)) { Line(i.name, duration(s.ms), "Opened ${s.opens} times", { AppIcon(i) }); Meter(s.ms.toFloat() / max) }
+            Column(Modifier.padding(bottom = 6.dp)) { Line(i.name, duration(s.ms), "Opened ${s.opens} time" + if (s.opens == 1) "" else "s", { AppIcon(i) }); Meter(s.ms.toFloat() / max) }
         }
     }
 }

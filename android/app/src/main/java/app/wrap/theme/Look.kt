@@ -64,7 +64,7 @@ val look: Look @Composable get() = LocalLook.current
 @Composable
 fun WrapTheme(l: Look, content: @Composable () -> Unit) {
     val base = if (l.mode == "light") lightColorScheme() else darkColorScheme()
-    val scheme = base.copy(primary = l.accent, onPrimary = l.onAccent, background = l.background, onBackground = l.text, surface = l.background, onSurface = l.text,
+    val scheme = base.copy(primary = l.accent, secondary = l.accent, onPrimary = l.onAccent, background = l.background, onBackground = l.text, surface = l.background, onSurface = l.text,
         onSurfaceVariant = l.dim, surfaceVariant = l.surface, surfaceContainer = l.surface, surfaceContainerHigh = l.surface, surfaceContainerHighest = l.surface, surfaceContainerLow = l.surface,
         outline = l.line, outlineVariant = l.line, secondaryContainer = lerp(l.surface, l.accent, .22f), onSecondaryContainer = l.text, error = Color(0xFFEB6263))
     val d = LocalDensity.current
