@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
                 if (state is Look) LinkService.run(applicationContext)
             }
             val l = state as? Look ?: Look()
-            LaunchedEffect(l.mode) {
+            LaunchedEffect(l.mode, androidx.compose.ui.platform.LocalConfiguration.current) { // turning the phone resets the bar
                 val bar = if (l.mode == "light") SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)
                 enableEdgeToEdge(bar, bar)
             }
@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun App() {
-        var stack by remember { mutableStateOf(listOf("home")) }
+        var stack by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(listOf("home")) }
         val snack = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val tabs = listOf("home" to "Home", "usage" to "Usage", "files" to "Files", "link" to "Link", "tools" to "Tools")
