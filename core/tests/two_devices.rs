@@ -1,0 +1,126 @@
+//! Two real engines on this machine, talking over the network stack.
+use serde_json::{Value, json};
+use std::{fs, path::{Path, PathBuf}, time::{Duration, Instant}};
+use wrapcore::{Core, Options, random_hex};
+
+struct Dev { core: Option<Core>, dir: PathBuf }
+impl Dev {
+    fn new(name: &str) -> Dev {
+        let dir = std::env::temp_dir().join(format!("wrap-test-{}", random_hex(6)));
+        let mut d = Dev { core: None, dir };
+        d.start(name);
+        d
+    }
+    fn start(&mut self, name: &str) {
+        self.core = Some(Core::start(Options { data_dir: self.dir.join("data"), downloads: self.dir.join("in"), name: name.into(), internet: false }).unwrap());
+    }
+    fn call(&self, v: Value) -> Value {
+        serde_json::from_str(&self.core.as_ref().unwrap().call(&v.to_string())).unwrap()
+    }
+    fn ok(&self, v: Value) -> Value {
+        let r = self.call(v.clone());
+        assert!(r["err"].is_null(), "{v} -> {r}");
+        r
+    }
+    fn job(&self, name: &str) -> Value {
+        self.ok(json!({"cmd":"jobs"}))["jobs"].as_array().unwrap().iter().find(|j| j["rel"].as_str().unwrap().ends_with(name)).cloned().unwrap_or(Value::Null)
+    }
+}
+impl Drop for Dev {
+    fn drop(&mut self) {
+        self.core = None;
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+fn wait(what: &str, mut f: impl FnMut() -> bool) {
+    let t = Instant::now();
+    while !f() {
+        assert!(t.elapsed() < Duration::from_secs(25), "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+fn pair(a: &Dev, b: &Dev) {
+    let uri = a.ok(json!({"cmd":"pair_start"}))["uri"].clone();
+    let code = b.ok(json!({"cmd":"pair_join","uri":uri}))["code"].clone();
+    wait("host asks", || a.ok(json!({"cmd":"status"}))["pairing"]["code"] == code);
+    a.ok(json!({"cmd":"pair_answer","yes":true}));
+    for d in [a, b] {
+        wait("online", || d.ok(json!({"cmd":"status"}))["peers"][0]["online"] == true);
+    }
+}
+fn bytes(n: usize) -> Vec<u8> {
+    let mut x = 0x9E37_79B9u32;
+    (0..n).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect()
+}
+fn put(p: &Path, b: &[u8]) { fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, b).unwrap(); }
+
+#[test]
+fn pairs_moves_a_folder_and_shares_clipboard() {
+    let (a, b) = (Dev::new("Laptop"), Dev::new("Phone"));
+    assert!(b.call(json!({"cmd":"send","paths":["x"]}))["err"].is_string(), "nothing is sent before pairing");
+    pair(&a, &b);
+    let big = bytes(3_000_000);
+    put(&b.dir.join("Trip/a/pic.jpg"), &big);
+    put(&b.dir.join("Trip/note.txt"), b"hi");
+    put(&b.dir.join("Trip/.hidden"), b"");
+    put(&a.dir.join("in/Trip/note.txt"), b"already here");
+    b.ok(json!({"cmd":"send","paths":[b.dir.join("Trip")],"move":true}));
+    wait("moved", || b.ok(json!({"cmd":"status"}))["counts"]["done"] == 3);
+    assert_eq!(fs::read(a.dir.join("in/Trip/a/pic.jpg")).unwrap(), big);
+    assert_eq!(fs::read(a.dir.join("in/Trip/note.txt")).unwrap(), b"already here", "existing files are never overwritten");
+    assert_eq!(fs::read(a.dir.join("in/Trip/note (1).txt")).unwrap(), b"hi");
+    assert!(a.dir.join("in/Trip/.hidden").exists());
+    assert!(!b.dir.join("Trip/a/pic.jpg").exists(), "move removes the original after confirmation");
+
+    a.ok(json!({"cmd":"clip","text":"héllo"}));
+    wait("clip", || b.ok(json!({"cmd":"next_event","ms":200}))["text"] == "héllo");
+    assert!(b.ok(json!({"cmd":"ping"}))["ms"].as_f64().unwrap() < 2000.0);
+}
+
+#[test]
+fn pauses_resumes_and_repairs_damage_without_losing_the_original() {
+    let (mut a, b) = (Dev::new("Laptop"), Dev::new("Phone"));
+    pair(&a, &b);
+    let data = bytes(60_000_000);
+    let src = b.dir.join("film.mp4");
+    put(&src, &data);
+    let part = |a: &Dev| fs::read_dir(a.dir.join("in/.wrap-part")).into_iter().flatten().flatten().next().map(|e| e.path());
+    let pause_midway = |a: &Dev| {
+        wait("some bytes", || b.job("film.mp4")["done"].as_u64().unwrap_or(0) > 2_000_000);
+        b.ok(json!({"cmd":"pause"}));
+        assert_eq!(b.job("film.mp4")["state"], "paused");
+        wait("receiver stops", || a.job("film.mp4")["state"] == "waiting");
+        assert!(src.exists(), "a paused move keeps the original");
+    };
+    b.ok(json!({"cmd":"send","paths":[src],"move":true}));
+    pause_midway(&a);
+
+    // Damage what arrived and restart the receiver: the checksum must catch it and the file must still arrive intact.
+    let p = part(&a).expect("partial file");
+    a.core = None;
+    let mut half = fs::read(&p).unwrap();
+    assert!(!half.is_empty() && half.len() < data.len());
+    half[1000] ^= 0xFF;
+    fs::write(&p, half).unwrap();
+    a.start("Laptop");
+    b.ok(json!({"cmd":"resume"}));
+    wait("finished", || b.job("film.mp4")["state"] == "done");
+    assert!(fs::read(a.dir.join("in/film.mp4")).unwrap() == data);
+    assert!(!src.exists());
+    assert!(part(&a).is_none(), "no leftovers");
+}
+
+#[test]
+fn strangers_and_used_codes_are_refused() {
+    let (a, b, c) = (Dev::new("Laptop"), Dev::new("Phone"), Dev::new("Stranger"));
+    let uri = a.ok(json!({"cmd":"pair_start"}))["uri"].as_str().unwrap().to_string();
+    b.ok(json!({"cmd":"pair_join","uri":uri}));
+    wait("host asks", || !a.ok(json!({"cmd":"status"}))["pairing"].is_null());
+    c.ok(json!({"cmd":"pair_join","uri":uri}));
+    wait("second use refused", || c.ok(json!({"cmd":"next_event","ms":200}))["e"] == "pair_failed");
+    a.ok(json!({"cmd":"pair_answer","yes":false}));
+    wait("refusal arrives", || b.ok(json!({"cmd":"next_event","ms":200}))["e"] == "pair_failed");
+    for d in [&a, &b, &c] {
+        assert_eq!(d.ok(json!({"cmd":"status"}))["peers"], json!([]));
+    }
+}

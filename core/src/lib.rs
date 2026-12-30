@@ -1,0 +1,565 @@
+//! Shared engine for phone and laptop. Everything goes through `Core::call(json) -> json`.
+pub mod pairing;
+pub mod queue;
+pub mod route;
+pub mod transfer;
+pub mod wrap;
+#[cfg(target_os = "android")]
+mod android;
+
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, endpoint::{Connection, presets}};
+use pairing::{Offer, Ticket};
+use queue::Db;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}},
+    time::{Duration, Instant},
+};
+use tokio::sync::{Notify, Semaphore, oneshot};
+use transfer::{Fail, read_msg, write_msg};
+
+const ALPN: &[u8] = b"wrap/1";
+
+pub fn random_hex(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).expect("system random numbers");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub struct Options {
+    pub data_dir: PathBuf,
+    pub downloads: PathBuf,
+    pub name: String,
+    /// Off only in tests: allows internet lookup and relays.
+    pub internet: bool,
+}
+
+struct Pairing {
+    code: String,
+    name: String,
+    role: &'static str,
+    state: &'static str,
+    answer: Option<oneshot::Sender<bool>>,
+}
+
+pub struct Inner {
+    ep: Endpoint,
+    pub(crate) db: Db,
+    pub(crate) downloads: PathBuf,
+    pub(crate) receiving: Mutex<HashSet<PathBuf>>,
+    conns: Mutex<HashMap<String, Connection>>,
+    offer: Mutex<Option<Offer>>,
+    pairing: Mutex<Option<Pairing>>,
+    events: (Mutex<VecDeque<Value>>, Condvar),
+    progress: Mutex<HashMap<i64, Arc<AtomicU64>>>,
+    metered: AtomicBool,
+    peer_metered: Mutex<HashSet<String>>,
+    data_allowed: Mutex<HashSet<String>>,
+    wake: Notify,
+}
+
+pub struct Core {
+    rt: Option<tokio::runtime::Runtime>,
+    i: Arc<Inner>,
+}
+
+type Res = Result<Value, String>;
+fn txt<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+impl Inner {
+    fn me(&self) -> String {
+        self.ep.id().to_string()
+    }
+    fn name(&self) -> String {
+        self.db.setting("name").ok().flatten().unwrap_or_else(|| "Device".into())
+    }
+    fn addrs(&self) -> String {
+        let a = self.ep.addr();
+        a.ip_addrs().map(|x| x.to_string()).chain(a.relay_urls().map(|u| u.to_string())).collect::<Vec<_>>().join(",")
+    }
+    pub(crate) fn event(&self, v: Value) {
+        let mut q = self.events.0.lock().unwrap();
+        if q.len() >= 200 {
+            q.pop_front();
+        }
+        q.push_back(v);
+        self.events.1.notify_all();
+    }
+    pub(crate) fn progress(&self, id: i64) -> Arc<AtomicU64> {
+        self.progress.lock().unwrap().entry(id).or_default().clone()
+    }
+    fn conn(&self, peer: &str) -> Option<Connection> {
+        self.conns.lock().unwrap().get(peer).filter(|c| c.close_reason().is_none()).cloned()
+    }
+    fn path(c: &Connection) -> (route::Path, u64) {
+        let paths = c.paths();
+        let sel = paths.iter().find(|p| p.is_selected());
+        match sel {
+            Some(p) => (route::classify(match p.remote_addr() { TransportAddr::Ip(a) => Some(a.ip()), _ => None }), p.rtt().as_millis() as u64),
+            None => (route::Path::Relay, 0),
+        }
+    }
+    /// True when sending now would spend mobile data that nobody agreed to.
+    pub(crate) fn blocked(&self, peer: &str, c: &Connection) -> bool {
+        let metered = self.metered.load(Relaxed) || self.peer_metered.lock().unwrap().contains(peer);
+        route::costs_data(Self::path(c).0, metered) && !self.data_allowed.lock().unwrap().contains(peer)
+    }
+    fn target(id: &str, addrs: &str) -> Result<EndpointAddr, String> {
+        let list = addrs.split(',').filter_map(|a| {
+            a.parse().map(TransportAddr::Ip).ok().or_else(|| a.parse().map(TransportAddr::Relay).ok())
+        });
+        Ok(EndpointAddr::from_parts(id.parse::<EndpointId>().map_err(txt)?, list))
+    }
+    fn online(&self) -> Vec<(String, Connection)> {
+        self.conns.lock().unwrap().iter().filter(|(_, c)| c.close_reason().is_none()).map(|(k, c)| (k.clone(), c.clone())).collect()
+    }
+}
+
+async fn ask(c: &Connection, m: Value, wait: Duration) -> Res {
+    tokio::time::timeout(wait, async {
+        let (mut s, mut r) = c.open_bi().await.map_err(txt)?;
+        write_msg(&mut s, &m).await?;
+        let _ = s.finish();
+        let v = read_msg(&mut r).await?;
+        match v["err"].as_str() {
+            Some(e) => Err(e.to_string()),
+            None => Ok(v),
+        }
+    }).await.map_err(|_| "the other device did not answer".to_string())?
+}
+
+fn adopt(i: &Arc<Inner>, peer: String, c: Connection) {
+    i.conns.lock().unwrap().insert(peer.clone(), c.clone());
+    let hello = json!({"t":"hello","name":i.name(),"addrs":i.addrs(),"metered":i.metered.load(Relaxed)});
+    let i = i.clone();
+    tokio::spawn(async move {
+        let _ = ask(&c, hello, Duration::from_secs(10)).await;
+        i.event(json!({"e":"online","peer":peer}));
+        i.wake.notify_one();
+    });
+}
+
+fn serve(i: Arc<Inner>, c: Connection) {
+    tokio::spawn(async move {
+        let peer = c.remote_id().to_string();
+        while let Ok((mut s, mut r)) = c.accept_bi().await {
+            let (i, c, peer) = (i.clone(), c.clone(), peer.clone());
+            tokio::spawn(async move {
+                let Ok(m) = read_msg(&mut r).await else { return };
+                let t = m["t"].as_str().unwrap_or("").to_string();
+                if t != "pair" && !i.db.is_paired(&peer) {
+                    let _ = write_msg(&mut s, &json!({"err":"not paired"})).await;
+                    let _ = s.finish();
+                    return;
+                }
+                if t == "file" {
+                    if let Err(e) = transfer::receive_file(&i, &peer, m, &mut s, &mut r).await {
+                        let _ = write_msg(&mut s, &json!({"err": e})).await;
+                    }
+                } else {
+                    let v = answer(&i, &c, &peer, &t, m).await.unwrap_or_else(|e| json!({"err": e}));
+                    let _ = write_msg(&mut s, &v).await;
+                }
+                let _ = s.finish();
+                let _ = s.stopped().await;
+            });
+        }
+    });
+}
+
+async fn answer(i: &Arc<Inner>, c: &Connection, peer: &str, t: &str, m: Value) -> Res {
+    let ok = Ok(json!({"ok": true}));
+    match t {
+        "pair" => {
+            let (name, token) = (clean_name(m["name"].as_str().unwrap_or("")), m["token"].as_str().unwrap_or("").to_string());
+            // The ticket is used up by the first attempt, right or wrong, so it cannot be guessed at.
+            let offer = i.offer.lock().unwrap().take();
+            if !offer.is_some_and(|o| o.matches(&token)) {
+                return Err("this pairing code is no longer valid".into());
+            }
+            let (tx, rx) = oneshot::channel();
+            *i.pairing.lock().unwrap() = Some(Pairing { code: pairing::code(&i.me(), peer, &token), name: name.clone(), role: "host", state: "confirm", answer: Some(tx) });
+            i.event(json!({"e":"pairing"}));
+            let yes = tokio::select! {
+                a = tokio::time::timeout(pairing::VALID, rx) => matches!(a, Ok(Ok(true))),
+                _ = c.closed() => false,
+            };
+            if !yes {
+                *i.pairing.lock().unwrap() = None;
+                return Err("pairing was refused".into());
+            }
+            i.db.add_peer(peer, &name, m["addrs"].as_str().unwrap_or("")).map_err(txt)?;
+            *i.pairing.lock().unwrap() = None;
+            adopt(i, peer.into(), c.clone());
+            i.event(json!({"e":"paired","name":name}));
+            Ok(json!({"ok":true,"name":i.name(),"addrs":i.addrs()}))
+        }
+        "hello" => {
+            i.db.add_peer(peer, &clean_name(m["name"].as_str().unwrap_or("")), m["addrs"].as_str().unwrap_or("")).map_err(txt)?;
+            let mut set = i.peer_metered.lock().unwrap();
+            if m["metered"] == true { set.insert(peer.into()); } else { set.remove(peer); }
+            i.wake.notify_one();
+            ok
+        }
+        "ping" => ok,
+        "ring" => { i.event(json!({"e":"ring","peer":peer,"on":m["on"] != false})); ok }
+        "clip" => {
+            i.event(json!({"e":"clip","text":m["text"].as_str().ok_or("bad request")?}));
+            ok
+        }
+        "theme" => {
+            let text = m["text"].as_str().unwrap_or("");
+            wrap::parse(text)?;
+            i.db.set_setting("theme", text).map_err(txt)?;
+            i.event(json!({"e":"theme"}));
+            ok
+        }
+        "ctl" => {
+            let (uid, op) = (m["uid"].as_str().unwrap_or(""), m["op"].as_str().unwrap_or(""));
+            if let Some(j) = i.db.jobs(i64::MAX).map_err(txt)?.into_iter().find(|j| j.peer == peer && j.uid == uid) {
+                set_job(i, &j, op)?;
+                if j.dir == "in" && op == "cancel" {
+                    transfer::discard_part(i, peer, uid);
+                }
+            }
+            ok
+        }
+        _ => Err("this needs a newer version of the app".into()),
+    }
+}
+
+fn clean_name(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).take(40).collect();
+    if s.trim().is_empty() { "Device".into() } else { s.trim().into() }
+}
+
+fn set_job(i: &Inner, j: &queue::Job, op: &str) -> Result<bool, String> {
+    let r = match op {
+        "pause" => i.db.transition(j.id, &["queued", "active", "waiting"], "paused", ""),
+        "resume" => i.db.transition(j.id, &["paused", "failed"], if j.dir == "out" { "queued" } else { "waiting" }, ""),
+        "cancel" => i.db.transition(j.id, &["queued", "active", "waiting", "paused", "failed"], "cancelled", ""),
+        _ => return Err("unknown action".into()),
+    };
+    i.wake.notify_one();
+    r.map_err(txt)
+}
+
+/// Keeps every paired device connected; both sides try, whichever can reach the other wins.
+async fn keep_connected(i: Arc<Inner>) {
+    let busy: Arc<Mutex<HashSet<String>>> = Default::default();
+    loop {
+        for p in i.db.peers().unwrap_or_default() {
+            if i.conn(&p.id).is_some() || !busy.lock().unwrap().insert(p.id.clone()) {
+                continue;
+            }
+            let (i, busy) = (i.clone(), busy.clone());
+            tokio::spawn(async move {
+                if let Ok(to) = Inner::target(&p.id, &p.addrs) {
+                    if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(15), i.ep.connect(to, ALPN)).await {
+                        serve(i.clone(), c.clone());
+                        adopt(&i, p.id.clone(), c);
+                    }
+                }
+                busy.lock().unwrap().remove(&p.id);
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    }
+}
+
+async fn run_queue(i: Arc<Inner>) {
+    // shortcut: 3 files at once across all devices, raise if many small files feel slow
+    let slots = Arc::new(Semaphore::new(3));
+    loop {
+        for (peer, c) in i.online() {
+            while !i.blocked(&peer, &c) {
+                let Ok(slot) = slots.clone().try_acquire_owned() else { break };
+                let Ok(Some(j)) = i.db.next_out(&peer) else { break };
+                let (i, c) = (i.clone(), c.clone());
+                tokio::spawn(async move {
+                    let p = i.progress(j.id);
+                    let r = transfer::send_file(&i, &c, &j, &p).await;
+                    let _ = match r {
+                        Ok(()) => i.db.transition(j.id, &["active", "paused"], "done", ""),
+                        Err(Fail::Stopped) => i.db.transition(j.id, &["active"], "queued", ""),
+                        Err(Fail::Fatal(e)) => i.db.transition(j.id, &["active"], "failed", &e),
+                        Err(Fail::Net(e)) => {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            i.db.transition(j.id, &["active"], "queued", &e)
+                        }
+                    };
+                    drop(slot);
+                    i.wake.notify_one();
+                });
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(1), i.wake.notified()).await;
+    }
+}
+
+impl Core {
+    pub fn start(o: Options) -> Result<Core, String> {
+        std::fs::create_dir_all(&o.data_dir).map_err(txt)?;
+        let db = Db::open(&o.data_dir.join("wrap.db")).map_err(txt)?;
+        let key = match db.setting("key").map_err(txt)? {
+            Some(k) => {
+                let b: Vec<u8> = (0..k.len() / 2).filter_map(|n| u8::from_str_radix(&k[n * 2..n * 2 + 2], 16).ok()).collect();
+                SecretKey::from_bytes(b.as_slice().try_into().map_err(|_| "the saved device key is damaged")?)
+            }
+            None => {
+                let k = SecretKey::generate();
+                db.set_setting("key", &k.to_bytes().iter().map(|x| format!("{x:02x}")).collect::<String>()).map_err(txt)?;
+                k
+            }
+        };
+        if db.setting("name").map_err(txt)?.is_none() {
+            db.set_setting("name", &clean_name(&o.name)).map_err(txt)?;
+        }
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().map_err(txt)?;
+        let ep = rt.block_on(async {
+            let b = if o.internet {
+                Endpoint::builder(presets::N0)
+            } else {
+                Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
+            };
+            b.secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await.map_err(txt)
+        })?;
+        let i = Arc::new(Inner {
+            ep, db, downloads: o.downloads, receiving: Default::default(), conns: Default::default(), offer: Default::default(),
+            pairing: Default::default(), events: Default::default(), progress: Default::default(), metered: AtomicBool::new(false),
+            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(),
+        });
+        let a = i.clone();
+        rt.spawn(async move {
+            while let Some(inc) = a.ep.accept().await {
+                let i = a.clone();
+                tokio::spawn(async move {
+                    let Ok(c) = inc.await else { return };
+                    let peer = c.remote_id().to_string();
+                    serve(i.clone(), c.clone());
+                    if i.db.is_paired(&peer) {
+                        adopt(&i, peer, c);
+                    }
+                });
+            }
+        });
+        rt.spawn(keep_connected(i.clone()));
+        rt.spawn(run_queue(i.clone()));
+        Ok(Core { rt: Some(rt), i })
+    }
+
+    pub fn call(&self, text: &str) -> String {
+        let r = serde_json::from_str(text).map_err(txt).and_then(|v| self.run(&v));
+        match r { Ok(v) => v, Err(e) => json!({"err": e}) }.to_string()
+    }
+
+    fn peer(&self, m: &Value) -> Result<String, String> {
+        let peers = self.i.db.peers().map_err(txt)?;
+        match m["peer"].as_str() {
+            Some(p) => peers.into_iter().find(|x| x.id == p).map(|x| x.id).ok_or("that device is not paired".into()),
+            None if peers.len() == 1 => Ok(peers[0].id.clone()),
+            None if peers.is_empty() => Err("pair a device first".into()),
+            None => Err("choose a device".into()),
+        }
+    }
+    fn live(&self, m: &Value) -> Result<(String, Connection), String> {
+        let p = self.peer(m)?;
+        let c = self.i.conn(&p).ok_or("that device is offline")?;
+        Ok((p, c))
+    }
+    fn block<F: Future>(&self, f: F) -> F::Output {
+        self.rt.as_ref().unwrap().block_on(f)
+    }
+
+    fn run(&self, m: &Value) -> Res {
+        let i = &self.i;
+        let ok = Ok(json!({"ok": true}));
+        let short = Duration::from_secs(8);
+        match m["cmd"].as_str().unwrap_or("") {
+            "status" => {
+                let peers: Vec<Value> = i.db.peers().map_err(txt)?.into_iter().map(|p| {
+                    let c = i.conn(&p.id);
+                    let (path, rtt) = c.as_ref().map(Inner::path).unwrap_or((route::Path::Relay, 0));
+                    json!({"id":p.id,"name":p.name,"seen":p.seen,"online":c.is_some(),"rtt":rtt,
+                        "route": match path { route::Path::Local => "local", route::Path::Internet => "internet", _ => "relay" },
+                        "blocked": c.as_ref().is_some_and(|c| i.blocked(&p.id, c)),
+                        "data_allowed": i.data_allowed.lock().unwrap().contains(&p.id)})
+                }).collect();
+                let pairing = i.pairing.lock().unwrap().as_ref().map(|p| json!({"code":p.code,"name":p.name,"role":p.role,"state":p.state}));
+                Ok(json!({"id":i.me(),"name":i.name(),"peers":peers,"pairing":pairing,"downloads":i.downloads,
+                    "counts": i.db.counts().map_err(txt)?.into_iter().collect::<HashMap<_, _>>()}))
+            }
+            "jobs" => {
+                let prog = i.progress.lock().unwrap();
+                let list: Vec<Value> = i.db.jobs(m["limit"].as_i64().unwrap_or(200)).map_err(txt)?.into_iter().map(|j| {
+                    let done = if j.state == "done" { j.size } else { prog.get(&j.id).map(|p| p.load(Relaxed)).unwrap_or(0) };
+                    let mut v = json!(j);
+                    v["done"] = json!(done);
+                    v
+                }).collect();
+                Ok(json!({"jobs": list}))
+            }
+            "send" => {
+                let peer = self.peer(m)?;
+                let mut files = vec![];
+                for p in m["paths"].as_array().ok_or("nothing to send")? {
+                    files.extend(transfer::walk(Path::new(p.as_str().ok_or("bad path")?))?);
+                }
+                if files.is_empty() {
+                    return Err("there are no files in that selection".into());
+                }
+                let n = i.db.enqueue(&peer, &files, m["move"] == true).map_err(txt)?;
+                i.wake.notify_one();
+                Ok(json!({"queued": n}))
+            }
+            op @ ("pause" | "resume" | "cancel") => {
+                let id = m["id"].as_i64();
+                for j in i.db.jobs(i64::MAX).map_err(txt)?.into_iter().filter(|j| id.is_none_or(|x| x == j.id)) {
+                    // "for all" acts on live work only, never re-sends old failures
+                    if (id.is_none() && ["done", "cancelled", "failed"].contains(&j.state.as_str())) || !set_job(i, &j, op)? {
+                        continue;
+                    }
+                    if j.dir == "in" && op == "cancel" {
+                        transfer::discard_part(i, &j.peer, &j.uid);
+                    }
+                    if let Some(c) = i.conn(&j.peer).filter(|_| j.dir == "in" || op == "cancel") {
+                        let msg = json!({"t":"ctl","uid":j.uid,"op":op});
+                        self.rt.as_ref().unwrap().spawn(async move { ask(&c, msg, Duration::from_secs(8)).await });
+                    }
+                }
+                ok
+            }
+            "clear" => Ok(json!({"removed": i.db.clear_finished().map_err(txt)?})),
+            "pair_start" => {
+                let token = random_hex(16);
+                *i.offer.lock().unwrap() = Some(Offer::new(&token));
+                Ok(json!({"uri": Ticket { id: i.me(), token, addrs: i.addrs() }.to_uri(), "seconds": pairing::VALID.as_secs()}))
+            }
+            "pair_join" => {
+                let t = Ticket::parse(m["uri"].as_str().unwrap_or(""))?;
+                let to = Inner::target(&t.id, &t.addrs)?;
+                let c = self.block(async { tokio::time::timeout(Duration::from_secs(20), i.ep.connect(to, ALPN)).await })
+                    .map_err(|_| "could not reach that device")?.map_err(txt)?;
+                serve_guest(i, c.clone(), self.rt.as_ref().unwrap());
+                let code = pairing::code(&t.id, &i.me(), &t.token);
+                *i.pairing.lock().unwrap() = Some(Pairing { code: code.clone(), name: "".into(), role: "guest", state: "confirm", answer: None });
+                let i = i.clone();
+                self.rt.as_ref().unwrap().spawn(async move {
+                    let r = ask(&c, json!({"t":"pair","token":t.token,"name":i.name(),"addrs":i.addrs()}), pairing::VALID + Duration::from_secs(10)).await;
+                    let still = i.pairing.lock().unwrap().take().is_some();
+                    match r {
+                        Ok(v) if still => {
+                            let name = clean_name(v["name"].as_str().unwrap_or(""));
+                            if i.db.add_peer(&t.id, &name, v["addrs"].as_str().unwrap_or(&t.addrs)).is_ok() {
+                                adopt(&i, t.id, c);
+                                i.event(json!({"e":"paired","name":name}));
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => i.event(json!({"e":"pair_failed","why":e})),
+                    }
+                });
+                Ok(json!({"code": code}))
+            }
+            "pair_answer" => {
+                let mut p = i.pairing.lock().unwrap();
+                match p.as_mut().and_then(|p| p.answer.take()) {
+                    Some(tx) => { let _ = tx.send(m["yes"] == true); }
+                    None => *p = None,
+                }
+                ok
+            }
+            "unpair" => {
+                let p = self.peer(m)?;
+                i.db.remove_peer(&p).map_err(txt)?;
+                if let Some(c) = i.conns.lock().unwrap().remove(&p) {
+                    c.close(0u32.into(), b"unpaired");
+                }
+                ok
+            }
+            "clip" => {
+                let text = m["text"].as_str().filter(|t| !t.is_empty()).ok_or("the clipboard has no text")?;
+                let to = if m["peer"].is_string() { vec![self.live(m)?] } else { i.online() };
+                if to.is_empty() {
+                    return Err("no paired device is online".into());
+                }
+                for (_, c) in to {
+                    self.block(ask(&c, json!({"t":"clip","text":text}), short))?;
+                }
+                ok
+            }
+            "ping" => {
+                let (_, c) = self.live(m)?;
+                let t = Instant::now();
+                self.block(ask(&c, json!({"t":"ping"}), short))?;
+                Ok(json!({"ms": t.elapsed().as_secs_f64() * 1000.0}))
+            }
+            "ring" => self.block(ask(&self.live(m)?.1, json!({"t":"ring","on":m["on"] != false}), short)),
+            "net" => {
+                i.metered.store(m["metered"] == true, Relaxed);
+                self.block(i.ep.network_change());
+                let hello = json!({"t":"hello","name":i.name(),"addrs":i.addrs(),"metered":m["metered"] == true});
+                for (_, c) in i.online() {
+                    let h = hello.clone();
+                    self.rt.as_ref().unwrap().spawn(async move { ask(&c, h, Duration::from_secs(8)).await });
+                }
+                ok
+            }
+            "allow_data" => {
+                let p = self.peer(m)?;
+                let mut set = i.data_allowed.lock().unwrap();
+                if m["yes"] == true { set.insert(p); } else { set.remove(&p); }
+                i.wake.notify_one();
+                ok
+            }
+            "next_event" => {
+                let wait = Duration::from_millis(m["ms"].as_u64().unwrap_or(20_000).min(60_000));
+                let (q, _) = i.events.1.wait_timeout_while(i.events.0.lock().unwrap(), wait, |q| q.is_empty()).unwrap();
+                let mut q = q;
+                Ok(q.pop_front().unwrap_or(Value::Null))
+            }
+            "theme_get" => {
+                let t = i.db.setting("theme").map_err(txt)?.and_then(|t| wrap::parse(&t).ok()).unwrap_or_default();
+                Ok(json!(t))
+            }
+            "theme_set" => {
+                let t = wrap::parse(m["text"].as_str().unwrap_or(""))?;
+                i.db.set_setting("theme", &serde_json::to_string_pretty(&t).map_err(txt)?).map_err(txt)?;
+                Ok(json!(t))
+            }
+            "theme_send" => {
+                let t = i.db.setting("theme").map_err(txt)?.unwrap_or_else(|| json!(wrap::Theme::default()).to_string());
+                self.block(ask(&self.live(m)?.1, json!({"t":"theme","text":t}), short))
+            }
+            // small screen preferences; engine settings such as the device key are out of reach
+            "setting" => {
+                let k = m["k"].as_str().filter(|k| k.starts_with("ui_")).ok_or("unknown setting")?;
+                if let Some(v) = m["v"].as_str() {
+                    i.db.set_setting(k, v).map_err(txt)?;
+                }
+                Ok(json!({"v": i.db.setting(k).map_err(txt)?}))
+            }
+            "rename" => { i.db.set_setting("name", &clean_name(m["name"].as_str().unwrap_or(""))).map_err(txt)?; ok }
+            other => Err(format!("unknown command {other:?}")),
+        }
+    }
+}
+
+fn serve_guest(i: &Arc<Inner>, c: Connection, rt: &tokio::runtime::Runtime) {
+    let _in = rt.enter();
+    serve(i.clone(), c);
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        if let Some(rt) = self.rt.take() {
+            let ep = self.i.ep.clone();
+            rt.block_on(async { let _ = tokio::time::timeout(Duration::from_secs(2), ep.close()).await; });
+            rt.shutdown_timeout(Duration::from_secs(1));
+        }
+    }
+}
