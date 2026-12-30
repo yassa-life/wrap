@@ -30,7 +30,9 @@ import kotlin.system.exitProcess
 
 /** Runs inside Shizuku with adb-level rights (not root). Started by Shizuku, never by us. */
 class ShellService : IShell.Stub() {
+    private val clips by lazy { ClipWatch() }
     override fun destroy() = exitProcess(0)
+    override fun nextClip(ms: Long): String? = clips.next(ms.coerceIn(0, 30_000))
     override fun run(command: String): String {
         val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
         thread { if (!p.waitFor(40, TimeUnit.SECONDS)) p.destroyForcibly() }
@@ -52,14 +54,14 @@ object Shell {
     }
 
     /** Only fixed commands written in this app are ever passed here. */
-    suspend fun run(c: Context, command: String): String = withContext(Dispatchers.IO) {
+    suspend fun run(c: Context, command: String): String = withContext(Dispatchers.IO) { service(c).run(command) }
+    suspend fun service(c: Context): IShell {
         if (state(c) != State.READY) throw WrapError("Advanced access is off")
-        val s = lock.withLock { bound?.takeIf { it.asBinder().pingBinder() } ?: connect(c).also { bound = it } }
-        s.run(command)
+        return lock.withLock { bound?.takeIf { it.asBinder().pingBinder() } ?: connect(c).also { bound = it } }
     }
     private suspend fun connect(c: Context): IShell {
         val got = CompletableDeferred<IShell>()
-        val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, ShellService::class.java.name)).daemon(false).processNameSuffix("shell").version(1)
+        val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, ShellService::class.java.name)).daemon(false).processNameSuffix("shell").version(2)
         Shizuku.bindUserService(args, object : ServiceConnection {
             override fun onServiceConnected(n: ComponentName, b: IBinder) { got.complete(IShell.Stub.asInterface(b)) }
             override fun onServiceDisconnected(n: ComponentName) { bound = null }
@@ -93,7 +95,7 @@ fun AccessScreen() {
                 Shell.State.READY -> {}
             }
         }
-        Panel { Title("What it adds"); listOf("Switch USB between charging and file transfer in one tap", "Real battery use per app, in mAh", "Memory per app", "Devices connected to your hotspot").forEach { Line(it, if (state == Shell.State.READY) "On" else "") } }
+        Panel { Title("What it adds"); listOf("Switch USB between charging and file transfer in one tap", "Real battery use per app, in mAh", "Memory per app", "Devices connected to your hotspot", "Send copied text to the laptop by itself").forEach { Line(it, if (state == Shell.State.READY) "On" else "") } }
         UsbPanel()
     }
 }

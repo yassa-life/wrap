@@ -31,6 +31,7 @@ import app.wrap.files.FilesScreen
 import app.wrap.link.Core
 import app.wrap.link.LinkScreen
 import app.wrap.link.LinkService
+import app.wrap.link.sendNewCopy
 import app.wrap.monitor.HomeScreen
 import app.wrap.monitor.UsageScreen
 import app.wrap.power.AccessScreen
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); take(i) }
 
+    override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (focus) sendNewCopy(this) }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (b == null) take(intent)

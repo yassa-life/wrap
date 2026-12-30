@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.service.quicksettings.TileService
 import android.widget.Toast
+import app.wrap.power.Shell
+import app.wrap.power.shareable
 import java.io.File
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -27,6 +29,19 @@ class ClipActivity : Activity() {
             finishWith(runCatching { Core.begin(this); Core.go("clip", "text" to text) }.fold({ "Clipboard sent" }, { it.message ?: "Could not send" }))
         }
     }
+}
+
+fun clipAuto() = Core.go("setting", "k" to "ui_clip_auto").optString("v") != "0"
+
+/** Without Shizuku the clipboard can only be read while Wrap is in front, so a new copy is sent when it opens. */
+fun sendNewCopy(a: Activity) {
+    val board = a.getSystemService(ClipboardManager::class.java)
+    val at = board.primaryClipDescription?.timestamp ?: return // reading the description shows no "pasted" message
+    thread { runCatching {
+        if (Shell.state(a) == Shell.State.READY || !clipAuto() || Core.go("setting", "k" to "ui_clip_at").optString("v") == "$at") return@thread
+        if (Core.go("status").getJSONArray("peers").objects().none { it.getBoolean("online") }) return@thread
+        a.runOnUiThread { shareable(board.primaryClip)?.let { t -> thread { runCatching { Core.go("clip", "text" to t); Core.go("setting", "k" to "ui_clip_at", "v" to "$at") } } } }
+    } }
 }
 
 class ClipTile : TileService() {

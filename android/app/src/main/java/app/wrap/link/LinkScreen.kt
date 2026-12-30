@@ -16,6 +16,7 @@ import android.content.Intent
 import app.wrap.Header
 import app.wrap.LocalNav
 import app.wrap.live
+import app.wrap.power.Shell
 import app.wrap.theme.*
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -66,6 +67,7 @@ fun LinkScreen(pairUri: MutableStateFlow<String?>) {
                 }
             }
         }
+        item { AutoClip() }
         item {
             val live = jobs.count { it.getString("state") in setOf("queued", "active", "waiting") }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -105,6 +107,23 @@ private fun Peer(p: JSONObject) {
             Act("Ring", enabled = online) { nav.act("Your laptop is beeping") { Core.ask("ring", "peer" to id, "on" to true) } }
             Act("Unlink") { drop = true }
         }
+    }
+}
+
+@Composable
+private fun AutoClip() {
+    val c = LocalContext.current; val nav = LocalNav.current
+    var on by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { runCatching { on = Core.ask("setting", "k" to "ui_clip_auto").optString("v") != "0" } }
+    val full by live(3000, false) { Shell.state(c) == Shell.State.READY }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Send copied text by itself", Modifier.weight(1f))
+            Switch(on, { v -> on = v; nav.act { Core.ask("setting", "k" to "ui_clip_auto", "v" to if (v) "1" else "0") } })
+        }
+        Note(when { !on -> "Off. Use \"Send clipboard\" when you want to."; full -> "Anything you copy here appears on the laptop. Text marked secret, such as passwords, is never sent."
+            else -> "For now a new copy is sent when you open Wrap, because Android hides the clipboard from apps in the background. Advanced access removes that limit." })
+        if (on && !full) Act("Set up advanced access", modifier = Modifier.padding(top = 10.dp)) { nav.go("access") }
     }
 }
 

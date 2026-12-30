@@ -24,6 +24,8 @@ import android.os.Looper
 import android.os.PersistableBundle
 import app.wrap.MainActivity
 import app.wrap.R
+import app.wrap.power.Shell
+import kotlinx.coroutines.runBlocking
 import kotlin.concurrent.thread
 
 /** Keeps the link alive while the app is closed, and acts on what the laptop sends. */
@@ -61,8 +63,19 @@ class LinkService : Service() {
         thread {
             runCatching { Core.begin(this) }.onFailure { stopSelf(); return@thread }
             net.registerDefaultNetworkCallback(watch)
+            thread { watchClipboard() }
             while (alive) runCatching { Core.go("next_event", "ms" to 20000) }.onSuccess { if (it.has("e")) handle(it) }.onFailure { Thread.sleep(1000) }
         }
+    }
+    /** Phone to laptop without a tap. Needs Shizuku: Android hides the clipboard from apps in the background. */
+    private fun watchClipboard() {
+        var watching = false
+        while (alive) runCatching {
+            if (!clipAuto() || Shell.state(this) != Shell.State.READY) { watching = false; Thread.sleep(3000); return@runCatching }
+            val s = runBlocking { Shell.service(this@LinkService) }
+            if (!watching) { s.nextClip(0); watching = true } // forget copies made while this was off
+            s.nextClip(15_000)?.let { if (clipAuto()) Core.go("clip", "text" to it) }
+        }.onFailure { Thread.sleep(3000) }
     }
     override fun onDestroy() {
         alive = false
