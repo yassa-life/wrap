@@ -58,6 +58,8 @@ pub struct Inner {
     peer_metered: Mutex<HashSet<String>>,
     data_allowed: Mutex<HashSet<String>>,
     wake: Notify,
+    /// Set off to look for missing devices now instead of waiting for the next try.
+    dial: Notify,
 }
 
 pub struct Core {
@@ -132,6 +134,21 @@ async fn ask(c: &Connection, m: Value, wait: Duration) -> Res {
     }).await.map_err(|_| "the other device did not answer".to_string())?
 }
 
+/// Sends filler for three seconds; the receiver counts it and answers with the speed.
+async fn speed(c: &Connection) -> Res {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let (mut s, mut r) = c.open_bi().await.map_err(txt)?;
+        write_msg(&mut s, &json!({"t":"speed"})).await?;
+        let (block, t) = (vec![0u8; 1 << 16], Instant::now());
+        while t.elapsed() < Duration::from_secs(3) {
+            s.write_all(&block).await.map_err(txt)?;
+        }
+        let _ = s.finish();
+        let v = read_msg(&mut r).await?;
+        if v["mbps"].is_number() { Ok(v) } else { Err("update Wrap on the other device first".into()) }
+    }).await.map_err(|_| "the speed test took too long".to_string())?
+}
+
 fn adopt(i: &Arc<Inner>, peer: String, c: Connection) {
     i.conns.lock().unwrap().insert(peer.clone(), c.clone());
     let hello = json!({"t":"hello","name":i.name(),"addrs":i.addrs(),"metered":i.metered.load(Relaxed)});
@@ -160,6 +177,12 @@ fn serve(i: Arc<Inner>, c: Connection) {
                     if let Err(e) = transfer::receive_file(&i, &peer, m, &mut s, &mut r).await {
                         let _ = write_msg(&mut s, &json!({"err": e})).await;
                     }
+                } else if t == "speed" {
+                    let (start, mut n, mut buf) = (Instant::now(), 0, vec![0u8; 1 << 16]);
+                    while let Ok(Some(k)) = r.read(&mut buf).await {
+                        n += k;
+                    }
+                    let _ = write_msg(&mut s, &json!({"mbps": n as f64 * 8e-6 / start.elapsed().as_secs_f64()})).await;
                 } else {
                     let v = answer(&i, &c, &peer, &t, m).await.unwrap_or_else(|e| json!({"err": e}));
                     let _ = write_msg(&mut s, &v).await;
@@ -168,6 +191,7 @@ fn serve(i: Arc<Inner>, c: Connection) {
                 let _ = s.stopped().await;
             });
         }
+        i.dial.notify_one();
     });
 }
 
@@ -206,9 +230,10 @@ async fn answer(i: &Arc<Inner>, c: &Connection, peer: &str, t: &str, m: Value) -
             ok
         }
         "ping" => ok,
+        "speed_back" => speed(c).await,
         "ring" => { i.event(json!({"e":"ring","peer":peer,"on":m["on"] != false})); ok }
         "clip" => {
-            i.event(json!({"e":"clip","text":m["text"].as_str().ok_or("bad request")?}));
+            i.event(json!({"e":"clip","text":m["text"].as_str().ok_or("bad request")?,"secret":m["secret"] == true}));
             ok
         }
         "theme" => {
@@ -251,9 +276,17 @@ fn set_job(i: &Inner, j: &queue::Job, op: &str) -> Result<bool, String> {
 /// Keeps every paired device connected; both sides try, whichever can reach the other wins.
 async fn keep_connected(i: Arc<Inner>) {
     let busy: Arc<Mutex<HashSet<String>>> = Default::default();
+    // Every try wakes a phone's radio, so a phone tries less and less often. The laptop keeps trying, and opening the app tries at once.
+    let slowest = Duration::from_secs(if cfg!(target_os = "android") { 120 } else { 10 });
+    let mut gap = Duration::from_secs(4);
     loop {
+        let mut missing = false;
         for p in i.db.peers().unwrap_or_default() {
-            if i.conn(&p.id).is_some() || !busy.lock().unwrap().insert(p.id.clone()) {
+            if i.conn(&p.id).is_some() {
+                continue;
+            }
+            missing = true;
+            if !busy.lock().unwrap().insert(p.id.clone()) {
                 continue;
             }
             let (i, busy) = (i.clone(), busy.clone());
@@ -267,7 +300,12 @@ async fn keep_connected(i: Arc<Inner>) {
                 busy.lock().unwrap().remove(&p.id);
             });
         }
-        tokio::time::sleep(Duration::from_secs(4)).await;
+        let nap = if missing { gap } else { Duration::from_secs(60) };
+        gap = if missing { (gap * 2).min(slowest) } else { Duration::from_secs(4) };
+        if tokio::time::timeout(nap, i.dial.notified()).await.is_ok() {
+            gap = Duration::from_secs(4);
+            tokio::time::sleep(Duration::from_secs(1)).await; // a device that connects and drops at once must not spin this
+        }
     }
 }
 
@@ -275,7 +313,12 @@ async fn run_queue(i: Arc<Inner>) {
     // shortcut: 3 files at once across all devices, raise if many small files feel slow
     let slots = Arc::new(Semaphore::new(3));
     loop {
+        // Everything that adds or frees work rings `wake`. Only waiting for a cheaper route has to be polled.
+        let mut nap = Duration::from_secs(60);
         for (peer, c) in i.online() {
+            if i.blocked(&peer, &c) {
+                nap = Duration::from_secs(5);
+            }
             while !i.blocked(&peer, &c) {
                 let Ok(slot) = slots.clone().try_acquire_owned() else { break };
                 let Ok(Some(j)) = i.db.next_out(&peer) else { break };
@@ -297,7 +340,7 @@ async fn run_queue(i: Arc<Inner>) {
                 });
             }
         }
-        let _ = tokio::time::timeout(Duration::from_secs(1), i.wake.notified()).await;
+        let _ = tokio::time::timeout(nap, i.wake.notified()).await;
     }
 }
 
@@ -342,7 +385,7 @@ impl Core {
         let i = Arc::new(Inner {
             ep, db, downloads: o.downloads, receiving: Default::default(), conns: Default::default(), offer: Default::default(),
             pairing: Default::default(), events: Default::default(), progress: Default::default(), metered: AtomicBool::new(false),
-            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(),
+            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(), dial: Notify::new(),
         });
         let a = i.clone();
         rt.spawn(async move {
@@ -401,7 +444,7 @@ impl Core {
                         "data_allowed": i.data_allowed.lock().unwrap().contains(&p.id)})
                 }).collect();
                 let pairing = i.pairing.lock().unwrap().as_ref().map(|p| json!({"code":p.code,"name":p.name,"role":p.role,"state":p.state}));
-                Ok(json!({"id":i.me(),"name":i.name(),"peers":peers,"pairing":pairing,"downloads":i.downloads,
+                Ok(json!({"id":i.me(),"name":i.name(),"peers":peers,"port":i.ep.bound_sockets().iter().find(|a| a.is_ipv4()).map(|a| a.port()),"pairing":pairing,"downloads":i.downloads,
                     "counts": i.db.counts().map_err(txt)?.into_iter().collect::<HashMap<_, _>>()}))
             }
             "jobs" => {
@@ -499,7 +542,7 @@ impl Core {
                     return Err("no paired device is online".into());
                 }
                 for (_, c) in to {
-                    self.block(ask(&c, json!({"t":"clip","text":text}), short))?;
+                    self.block(ask(&c, json!({"t":"clip","text":text,"secret":m["secret"] == true}), short))?;
                 }
                 ok
             }
@@ -509,10 +552,20 @@ impl Core {
                 self.block(ask(&c, json!({"t":"ping"}), short))?;
                 Ok(json!({"ms": t.elapsed().as_secs_f64() * 1000.0}))
             }
+            "speed" => {
+                let (p, c) = self.live(m)?;
+                if i.blocked(&p, &c) {
+                    return Err("this would use mobile data, so it was not started".into());
+                }
+                let up = self.block(speed(&c))?;
+                let down = self.block(ask(&c, json!({"t":"speed_back"}), Duration::from_secs(15)))?;
+                Ok(json!({"up": up["mbps"], "down": down["mbps"]}))
+            }
             "ring" => self.block(ask(&self.live(m)?.1, json!({"t":"ring","on":m["on"] != false}), short)),
             "net" => {
                 i.metered.store(m["metered"] == true, Relaxed);
                 self.block(i.ep.network_change());
+                i.dial.notify_one();
                 let hello = json!({"t":"hello","name":i.name(),"addrs":i.addrs(),"metered":m["metered"] == true});
                 for (_, c) in i.online() {
                     let h = hello.clone();
@@ -527,6 +580,7 @@ impl Core {
                 i.wake.notify_one();
                 ok
             }
+            "dial" => { i.dial.notify_one(); ok }
             "next_event" => {
                 let wait = Duration::from_millis(m["ms"].as_u64().unwrap_or(20_000).min(60_000));
                 let (q, _) = i.events.1.wait_timeout_while(i.events.0.lock().unwrap(), wait, |q| q.is_empty()).unwrap();

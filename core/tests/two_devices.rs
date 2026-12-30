@@ -85,7 +85,12 @@ fn pairs_moves_a_folder_and_shares_clipboard() {
 
     a.ok(json!({"cmd":"clip","text":"héllo"}));
     wait("clip", || b.ok(json!({"cmd":"next_event","ms":200}))["text"] == "héllo");
+    a.ok(json!({"cmd":"clip","text":"pw","secret":true}));
+    wait("secret stays marked", || b.ok(json!({"cmd":"next_event","ms":200}))["secret"] == true);
     assert!(b.ok(json!({"cmd":"ping"}))["ms"].as_f64().unwrap() < 2000.0);
+    let v = b.ok(json!({"cmd":"speed"}));
+    assert!(v["up"].as_f64().unwrap() > 1.0 && v["down"].as_f64().unwrap() > 1.0, "{v}");
+    assert!(b.ok(json!({"cmd":"status"}))["port"].as_u64().unwrap() > 0);
 }
 
 #[test]
