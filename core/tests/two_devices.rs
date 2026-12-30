@@ -70,7 +70,7 @@ fn pairs_moves_a_folder_and_shares_clipboard() {
     assert_eq!(fs::read(a.dir.join("in/Trip/note.txt")).unwrap(), b"already here", "existing files are never overwritten");
     assert_eq!(fs::read(a.dir.join("in/Trip/note (1).txt")).unwrap(), b"hi");
     assert!(a.dir.join("in/Trip/.hidden").exists());
-    assert!(!b.dir.join("Trip/a/pic.jpg").exists(), "move removes the original after confirmation");
+    assert!(!b.dir.join("Trip").exists(), "move removes the originals after confirmation, and the folders they leave empty");
 
     a.ok(json!({"cmd":"clip","text":"héllo"}));
     wait("clip", || b.ok(json!({"cmd":"next_event","ms":200}))["text"] == "héllo");

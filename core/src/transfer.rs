@@ -162,6 +162,11 @@ pub async fn send_file(i: &Arc<Inner>, c: &Connection, j: &Job, progress: &Atomi
             return Err(Fail::Fatal("copied, but the original changed, so it was kept".into()));
         }
         fs::remove_file(&path).map_err(|e| Fail::Fatal(format!("copied, but the original could not be deleted: {e}")))?;
+        // A moved folder goes too once it is empty; remove_dir refuses anything that is not.
+        let mut dir = path.parent();
+        for _ in 1..j.rel.split('/').count() {
+            dir = dir.filter(|d| fs::remove_dir(d).is_ok()).and_then(|d| d.parent());
+        }
     }
     Ok(())
 }
