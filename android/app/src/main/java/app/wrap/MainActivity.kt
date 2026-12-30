@@ -126,6 +126,8 @@ class MainActivity : ComponentActivity() {
                         "safety" -> SafetyScreen()
                         "sensors" -> SensorsScreen()
                         "distance" -> DistanceScreen()
+                        "network" -> app.wrap.net.NetworkScreen()
+                        "signal" -> app.wrap.measure.SignalScreen()
                         "design" -> DesignScreen()
                         "access" -> AccessScreen()
                     }
@@ -140,6 +142,7 @@ fun ToolsScreen() {
     val nav = LocalNav.current
     Page("Tools") {
         listOf(
+            Triple("network", "Network", "Speed, Wi-Fi band and signal, devices, hotspot, ports"),
             Triple("sensors", "Sensors and hardware", "See every sensor and test it"),
             Triple("distance", "Distance", "Measure with AR or the infrared laser"),
             Triple("cleaner", "Cleaner", "Duplicates, large files, old downloads"),

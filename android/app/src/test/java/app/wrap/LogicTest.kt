@@ -5,6 +5,7 @@ import android.app.usage.UsageEvents
 import app.wrap.files.*
 import app.wrap.monitor.*
 import app.wrap.measure.*
+import app.wrap.net.*
 import app.wrap.power.*
 import app.wrap.safety.*
 import org.junit.Assert.*
@@ -56,6 +57,24 @@ class LogicTest {
         val seen = FloatArray(64) { if (it % 8 < 4) 2500f else 340f }; seen[27] = 717f; seen[35] = 755f // a real reading: the edge of something 34 cm away
         assertEquals(.34f, laserMetres(seen)!!, .001f); assertEquals(.058f, laserMetres(FloatArray(64) { 58f })!!, .001f); assertEquals("5.8 cm", metres(.058f))
         assertEquals(.15f, laserMetres(floatArrayOf(150f))!!, .001f); assertNull(laserMetres(FloatArray(0))); assertNull(laserMetres(FloatArray(64)))
+    }
+    @Test fun readsWifiNumbersAndPorts() {
+        assertEquals(listOf("2.4 GHz", "5 GHz", "6 GHz"), listOf(2437, 5500, 5955).map(::bandOf)); assertEquals(listOf(6, 14, 100, 1), listOf(2437, 2484, 5500, 5955).map(::channelOf))
+        assertEquals(3, crowd(2412, listOf(2412, 2412, 2432, 2437, 5180))); assertEquals(1, crowd(5180, listOf(5180, 5200)))
+        val head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
+        assertEquals(listOf(Port(false, 8080, 10123, false), Port(true, 33287, 10400, false), Port(false, 5037, 2000, true)),
+            parsePorts("== tcp\n$head 0: 0100007F:13AD 00000000:0000 0A 0:0 00:0 0 2000 0 1\n 1: 00000000:1F90 00000000:0000 0A 0:0 00:0 0 10123 0 1\n 2: 0A00000A:C000 08080808:01BB 01 0:0 00:0 0 10123 0 1\n== udp\n$head 3: 00000000:8207 00000000:0000 07 0:0 00:0 0 10400 0 1\n"))
+        assertEquals(mapOf("192.168.1.1" to "aa:bb:cc:dd:ee:ff"), parseNeighbours("192.168.1.1 dev wlan0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n192.168.1.9 dev wlan0  FAILED\n"))
+    }
+    @Test fun onlySearchesHomeSizedNetworks() {
+        val ip = byteArrayOf(192.toByte(), 168.toByte(), 1, 77)
+        val all = homeAddresses(ip, 24)!!.map { a -> a.joinToString(".") { (it.toInt() and 255).toString() } }
+        assertEquals(254, all.size); assertEquals("192.168.1.1", all.first()); assertEquals("192.168.1.254", all.last()); assertNull(homeAddresses(ip, 19)); assertNull(homeAddresses(ip, 22))
+    }
+    @Test fun signalMapPointsToTheBestPlace() {
+        val m = SignalMap(); m.add(floatArrayOf(0f, 0f, 0f), -70); m.add(floatArrayOf(.1f, 0f, .1f), -60); m.add(floatArrayOf(3f, 0f, 0f), -50)
+        assertEquals(listOf(-65, -50), m.spots.map { it.dbm }); val b = m.best!!.at; val o = floatArrayOf(0f, 0f, 0f)
+        assertEquals("to your right", way(o, floatArrayOf(0f, 0f, -1f), b)); assertEquals("behind you", way(o, floatArrayOf(-1f, 0f, 0f), b)); assertEquals("straight ahead", way(o, floatArrayOf(1f, 0f, 0f), b)); assertEquals("to your left", way(o, floatArrayOf(0f, 0f, 1f), b))
     }
     @Test fun indexSearchIsExactAndStaysInTheFolder() {
         val (w, a) = where("/s/Download", Find("50%  a_b", Kind.DOC, Age.DAY1, Least.M1), false, 2 * DAY)

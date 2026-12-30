@@ -25,8 +25,13 @@ import android.os.Looper
 import android.os.PersistableBundle
 import app.wrap.MainActivity
 import app.wrap.R
+import app.wrap.monitor.Span
+import app.wrap.monitor.loadData
+import app.wrap.theme.size
 import app.wrap.power.Shell
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Android stops the link when the phone restarts or Wrap is updated; this brings it back if a device is linked. */
@@ -73,7 +78,25 @@ class LinkService : Service() {
             runCatching { Core.begin(this) }.onFailure { stopSelf(); return@thread }
             net.registerDefaultNetworkCallback(watch)
             thread { watchClipboard() }
-            while (alive) runCatching { Core.go("next_event", "ms" to 20000) }.onSuccess { if (it.has("e")) handle(it) }.onFailure { Thread.sleep(1000) }
+            thread { watchHotspot() }
+            while (alive) runCatching { Core.go("next_event", "ms" to 60000) }.onSuccess { if (it.has("e")) handle(it) }.onFailure { Thread.sleep(1000) }
+        }
+    }
+    /** Android has no daily limit for the hotspot, so this looks once a minute, but only while a limit is set. */
+    private fun watchHotspot() {
+        var told = 0L
+        while (alive) {
+            val cap = runCatching { Core.go("setting", "k" to "ui_hot_cap").optString("v").toLongOrNull() }.getOrNull() ?: 0
+            if (cap > 0) runCatching {
+                val day = System.currentTimeMillis() / 86_400_000; val used = loadData(this, Span.DAY).hotspot
+                if (used >= cap * 1_000_000) {
+                    val off = Shell.state(this) == Shell.State.READY && runBlocking { Shell.service(this@LinkService) }.hotspot("stop", "") == "true"
+                    if (off || told != day) getSystemService(NotificationManager::class.java).notify(5, Notification.Builder(this, "events").setSmallIcon(R.drawable.mark).setContentTitle("Hotspot limit reached")
+                        .setContentText("${size(used)} used today." + if (off) " The hotspot was turned off." else " Turn the hotspot off to stop.").setAutoCancel(true).build())
+                    told = day
+                }
+            }
+            if (cap > 0) capSaved.tryAcquire(60, TimeUnit.SECONDS) else capSaved.acquire()
         }
     }
     /** Phone to laptop without a tap. Needs Shizuku: Android hides the clipboard from apps in the background. */
@@ -87,7 +110,7 @@ class LinkService : Service() {
         }.onFailure { Thread.sleep(3000) }
     }
     override fun onDestroy() {
-        alive = false
+        alive = false; capSaved.release()
         ring?.stop()
         runCatching { net.unregisterNetworkCallback(watch) }
         super.onDestroy()
@@ -132,6 +155,8 @@ class LinkService : Service() {
     }
 
     companion object {
+        /** Released when the hotspot limit was changed, so it counts at once. */
+        val capSaved = Semaphore(0)
         fun run(c: Context) = runCatching { c.startForegroundService(Intent(c, LinkService::class.java)) }
     }
 }

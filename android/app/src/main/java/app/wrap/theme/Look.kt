@@ -142,7 +142,7 @@ object Icons {
     )
     private val made = HashMap<String, ImageVector>()
     fun get(name: String, style: String): ImageVector = made.getOrPut("$name/$style") {
-        val open = name == "back" || name == "sensors"
+        val open = name == "back" || name == "sensors" || name == "network"
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(addPathNodes(paths.getValue(name)), fill = if (style == "solid" && !open) SolidColor(Color.Black) else null,
             stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
     }

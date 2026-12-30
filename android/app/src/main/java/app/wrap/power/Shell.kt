@@ -32,6 +32,8 @@ import kotlin.system.exitProcess
 class ShellService : IShell.Stub() {
     private val clips by lazy { ClipWatch() }
     override fun destroy() = exitProcess(0)
+    private val spot by lazy { HotspotControl() }
+    override fun hotspot(op: String, mac: String) = spot.run(op, mac)
     override fun nextClip(ms: Long): String? = clips.next(ms.coerceIn(0, 30_000))
     override fun run(command: String): String {
         val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
@@ -61,7 +63,7 @@ object Shell {
     }
     private suspend fun connect(c: Context): IShell {
         val got = CompletableDeferred<IShell>()
-        val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, ShellService::class.java.name)).daemon(false).processNameSuffix("shell").version(2)
+        val args = Shizuku.UserServiceArgs(ComponentName(c.packageName, ShellService::class.java.name)).daemon(false).processNameSuffix("shell").version(3)
         Shizuku.bindUserService(args, object : ServiceConnection {
             override fun onServiceConnected(n: ComponentName, b: IBinder) { got.complete(IShell.Stub.asInterface(b)) }
             override fun onServiceDisconnected(n: ComponentName) { bound = null }
