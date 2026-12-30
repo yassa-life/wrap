@@ -1,0 +1,115 @@
+package app.wrap.link
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.MediaScannerConnection
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import app.wrap.MainActivity
+import app.wrap.R
+import kotlin.concurrent.thread
+
+/** Keeps the link alive while the app is closed, and acts on what the laptop sends. */
+class LinkService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private var ring: Ringtone? = null
+    @Volatile private var alive = true
+    private lateinit var net: ConnectivityManager
+
+    private val watch = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) = tell(!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        override fun onLinkPropertiesChanged(n: Network, p: LinkProperties) = tell(null)
+        override fun onLost(n: Network) = tell(null)
+    }
+    private var metered = false
+    private fun tell(m: Boolean?) {
+        if (m != null) { if (m == metered) return; metered = m }
+        thread { runCatching { Core.go("net", "metered" to metered) } }
+    }
+
+    override fun onBind(i: Intent?) = null
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        if (i?.action == "stop") { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        if (i?.action == "quiet") ring?.stop()
+        return START_STICKY
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("link", "Laptop link", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("events", "Received files", NotificationManager.IMPORTANCE_DEFAULT))
+        startForeground(1, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        net = getSystemService(ConnectivityManager::class.java)
+        thread {
+            runCatching { Core.begin(this) }.onFailure { stopSelf(); return@thread }
+            net.registerDefaultNetworkCallback(watch)
+            while (alive) runCatching { Core.go("next_event", "ms" to 20000) }.onSuccess { if (it.has("e")) handle(it) }.onFailure { Thread.sleep(1000) }
+        }
+    }
+    override fun onDestroy() {
+        alive = false
+        ring?.stop()
+        runCatching { net.unregisterNetworkCallback(watch) }
+        super.onDestroy()
+    }
+
+    private fun act(action: String, code: Int) = PendingIntent.getService(this, code, Intent(this, LinkService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+    private fun ongoing(): Notification = Notification.Builder(this, "link").setSmallIcon(R.drawable.mark).setContentTitle("Linked to your devices")
+        .setContentText("Files and clipboard can arrive").setOngoing(true)
+        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        .addAction(Notification.Action.Builder(null, "Send clipboard", PendingIntent.getActivity(this, 1, Intent(this, ClipActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
+        .addAction(Notification.Action.Builder(null, "Turn off", act("stop", 2)).build()).build()
+
+    private fun handle(e: org.json.JSONObject) {
+        when (e.getString("e")) {
+            "clip" -> main.post {
+                val clip = ClipData.newPlainText("From laptop", e.getString("text"))
+                // Hidden in Android's preview bubble: it may be a password.
+                clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            }
+            "ring" -> main.post { if (e.optBoolean("on", true)) startRing() else ring?.stop() }
+            "received" -> {
+                MediaScannerConnection.scanFile(this, arrayOf(e.getString("path")), null, null)
+                getSystemService(NotificationManager::class.java).notify(3, Notification.Builder(this, "events").setSmallIcon(R.drawable.mark)
+                    .setContentTitle("Received from laptop").setContentText(e.getString("name")).setAutoCancel(true)
+                    .setContentIntent(PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java).putExtra("tab", "link"), PendingIntent.FLAG_IMMUTABLE)).build())
+            }
+            "theme" -> Core.themeVersion.value++
+        }
+    }
+
+    private fun startRing() {
+        ring?.stop()
+        ring = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+            audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build() // heard even on silent
+            play()
+        }
+        getSystemService(NotificationManager::class.java).notify(4, Notification.Builder(this, "events").setSmallIcon(R.drawable.mark)
+            .setContentTitle("Your laptop is looking for this phone").addAction(Notification.Action.Builder(null, "Stop ringing", act("quiet", 5)).build())
+            .setAutoCancel(true).setContentIntent(act("quiet", 5)).setTimeoutAfter(20000).build())
+        main.postDelayed({ ring?.stop() }, 20000)
+    }
+
+    companion object {
+        fun run(c: Context) = runCatching { c.startForegroundService(Intent(c, LinkService::class.java)) }
+    }
+}
