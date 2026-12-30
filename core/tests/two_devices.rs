@@ -55,6 +55,17 @@ fn bytes(n: usize) -> Vec<u8> {
 fn put(p: &Path, b: &[u8]) { fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, b).unwrap(); }
 
 #[test]
+fn finds_each_other_again_after_both_restart() {
+    let (mut a, mut b) = (Dev::new("Laptop"), Dev::new("Phone"));
+    pair(&a, &b);
+    a.core = None;
+    b.core = None;
+    a.start("Laptop");
+    b.start("Phone");
+    wait("online again", || a.ok(json!({"cmd":"status"}))["peers"][0]["online"] == true);
+}
+
+#[test]
 fn pairs_moves_a_folder_and_shares_clipboard() {
     let (a, b) = (Dev::new("Laptop"), Dev::new("Phone"));
     assert!(b.call(json!({"cmd":"send","paths":["x"]}))["err"].is_string(), "nothing is sent before pairing");

@@ -79,6 +79,16 @@ impl Db {
         self.c().query_row("SELECT 1 FROM peers WHERE id=?", [id], |_| Ok(())).is_ok()
     }
     pub fn add_peer(&self, id: &str, name: &str, addrs: &str) -> R<()> {
+        // Older addresses stay, newest first, so coming back to a known network works without the internet.
+        // shortcut: a new address on a network that blocks the relay needs linking again, add local discovery if that happens often
+        let old: String = self.c().query_row("SELECT addrs FROM peers WHERE id=?", [id], |r| r.get(0)).optional()?.unwrap_or_default();
+        let mut all: Vec<&str> = vec![];
+        for a in addrs.split(',').chain(old.split(',')) {
+            if !a.is_empty() && !all.contains(&a) && all.len() < 16 {
+                all.push(a);
+            }
+        }
+        let addrs = all.join(",");
         self.c().execute(
             "INSERT INTO peers VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, addrs=excluded.addrs, seen=excluded.seen",
             params![id, name, addrs, now()],

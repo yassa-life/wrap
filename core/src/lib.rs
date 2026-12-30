@@ -321,13 +321,24 @@ impl Core {
         }
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().map_err(txt)?;
         let ep = rt.block_on(async {
-            let b = if o.internet {
-                Endpoint::builder(presets::N0)
-            } else {
-                Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
+            let bind = async |port: u16| {
+                let b = if o.internet {
+                    Endpoint::builder(presets::N0)
+                } else {
+                    Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
+                };
+                b.secret_key(key.clone()).alpns(vec![ALPN.to_vec()]).bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port)).map_err(txt)?.bind().await.map_err(txt)
             };
-            b.secret_key(key).alpns(vec![ALPN.to_vec()]).bind().await.map_err(txt)
+            // The same port every time, so the address the other device saved still works where the relay is blocked.
+            let last = db.setting("port").ok().flatten().and_then(|p| p.parse().ok()).unwrap_or(0);
+            match bind(last).await {
+                Err(_) if last != 0 => bind(0).await,
+                r => r,
+            }
         })?;
+        if let Some(a) = ep.bound_sockets().iter().find(|a| a.is_ipv4()) {
+            db.set_setting("port", &a.port().to_string()).map_err(txt)?;
+        }
         let i = Arc::new(Inner {
             ep, db, downloads: o.downloads, receiving: Default::default(), conns: Default::default(), offer: Default::default(),
             pairing: Default::default(), events: Default::default(), progress: Default::default(), metered: AtomicBool::new(false),
