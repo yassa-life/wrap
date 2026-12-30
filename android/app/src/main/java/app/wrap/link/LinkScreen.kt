@@ -13,6 +13,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
 import app.wrap.Header
 import app.wrap.files.Thumb
 import java.io.File
@@ -39,6 +41,7 @@ fun LinkScreen(pairUri: MutableStateFlow<String?>) {
     val c = LocalContext.current
     val status by live(1000, null as JSONObject?) { Core.ask("status") }
     val jobs by live(1000, emptyList<JSONObject>()) { Core.ask("jobs", "limit" to 100).getJSONArray("jobs").objects() }
+    val free by live(3000, true) { c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName) }
     var typed by remember { mutableStateOf<String?>(null) }
     val join = { uri: String -> nav.act { Core.ask("pair_join", "uri" to uri) } }
     val asked by pairUri.collectAsState()
@@ -57,6 +60,7 @@ fun LinkScreen(pairUri: MutableStateFlow<String?>) {
             item { Panel { Title("Check your laptop"); Big(p.getString("code"), Modifier.padding(vertical = 8.dp)); Note("If the laptop shows the same number, choose \"Yes, link it\" there."); Spacer(Modifier.height(look.gap)); Act("Cancel") { nav.act { Core.ask("pair_answer", "yes" to false) } } } }
         }
         items(peers, key = { it.getString("id") }) { p -> Peer(p) }
+        if (peers.isNotEmpty() && !free) item { NeedAccess("Wrap links again by itself. To stop Android's battery saving from pausing it, choose \"All apps\" in the list, find Wrap and pick \"Don't optimise\".", "Keep the link on") { c.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
         item {
             Panel {
                 if (peers.isEmpty()) { Title("Link your laptop"); Note("Open Wrap on the laptop, choose \"Link a device\", then scan the code it shows.", Modifier.padding(top = 4.dp, bottom = 12.dp)) }

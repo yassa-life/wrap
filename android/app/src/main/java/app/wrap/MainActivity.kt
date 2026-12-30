@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); take(i) }
 
     override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (focus) sendNewCopy(this) }
+    override fun onStart() { super.onStart(); kotlin.concurrent.thread { runCatching { Core.go("dial") } } }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (b == null) take(intent)

@@ -29,6 +29,14 @@ import app.wrap.power.Shell
 import kotlinx.coroutines.runBlocking
 import kotlin.concurrent.thread
 
+/** Android stops the link when the phone restarts or Wrap is updated; this brings it back if a device is linked. */
+class Restart : android.content.BroadcastReceiver() {
+    override fun onReceive(c: android.content.Context, i: Intent) {
+        val wait = goAsync()
+        thread { try { runCatching { Core.begin(c); if (Core.go("status").getJSONArray("peers").length() > 0) LinkService.run(c.applicationContext) } } finally { wait.finish() } }
+    }
+}
+
 /** Keeps the link alive while the app is closed, and acts on what the laptop sends. */
 class LinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -72,7 +80,7 @@ class LinkService : Service() {
     private fun watchClipboard() {
         var watching = false
         while (alive) runCatching {
-            if (!clipAuto() || Shell.state(this) != Shell.State.READY) { watching = false; Thread.sleep(3000); return@runCatching }
+            if (!clipAuto() || Shell.state(this) != Shell.State.READY) { watching = false; Thread.sleep(30_000); return@runCatching }
             val s = runBlocking { Shell.service(this@LinkService) }
             if (!watching) { s.nextClip(0); watching = true } // forget copies made while this was off
             s.nextClip(15_000)?.let { if (clipAuto()) Core.go("clip", "text" to it) }

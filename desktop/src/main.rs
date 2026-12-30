@@ -24,6 +24,20 @@ fn open(target: &str) {
     let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", target]).spawn();
 }
 
+/// Reads, or first changes, whether Wrap starts when this user signs in to Windows.
+fn at_sign_in(set: Option<bool>) -> bool {
+    use std::os::windows::process::CommandExt;
+    let reg = |a: &[&str]| std::process::Command::new("reg.exe").args(a).creation_flags(0x0800_0000) // no console window
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    match (set, std::env::current_exe()) {
+        (Some(true), Ok(exe)) => { reg(&["add", key, "/v", "Wrap", "/t", "REG_SZ", "/d", &format!("\"{}\" --quiet", exe.display()), "/f"]); }
+        (Some(false), _) => { reg(&["delete", key, "/v", "Wrap", "/f"]); }
+        _ => {}
+    }
+    reg(&["query", key, "/v", "Wrap"])
+}
+
 /// Laptop-only commands; everything else goes to the shared engine.
 fn run(a: &App, m: Value) -> Value {
     let picked = |p: Option<Vec<PathBuf>>| json!({"paths": p.unwrap_or_default()});
@@ -124,7 +138,11 @@ fn watch_events(a: Arc<App>) {
                 }
             }
             "pairing" => open(&format!("http://127.0.0.1:{PORT}/#{}", a.token)),
-            "paired" => *a.notice.lock().unwrap() = json!({"text": format!("Linked with {}", e["name"].as_str().unwrap_or("device"))}),
+            "paired" => {
+                *a.notice.lock().unwrap() = json!({"text": format!("Linked with {}. Wrap now starts with Windows; the tray icon can turn that off.", e["name"].as_str().unwrap_or("device"))});
+                // A test copy with its own data folder must not become the one Windows starts.
+                if std::env::var_os("WRAP_DATA").is_none() { at_sign_in(Some(true)); }
+            }
             _ => {}
         }
     }
@@ -173,10 +191,12 @@ fn main() {
         .route("/api", post(api)).with_state(app);
     rt.spawn(async move { axum::serve(listener, web).await });
 
-    use tray_icon::{TrayIconBuilder, TrayIconEvent, menu::{Menu, MenuEvent, MenuItem}};
+    use tray_icon::{TrayIconBuilder, TrayIconEvent, menu::{CheckMenuItem, Menu, MenuEvent, MenuItem}};
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, MSG, TranslateMessage};
     let (show, quit) = (MenuItem::new("Open Wrap", true, None), MenuItem::new("Quit", true, None));
-    let menu = Menu::with_items(&[&show, &quit]).expect("menu");
+    // Also points Windows at the right file again if the program was moved.
+    let auto = CheckMenuItem::new("Start with Windows", true, at_sign_in(at_sign_in(None).then_some(true)), None);
+    let menu = Menu::with_items(&[&show, &auto, &quit]).expect("menu");
     let _tray = TrayIconBuilder::new().with_tooltip("Wrap").with_icon(icon()).with_menu(Box::new(menu)).build();
     if !std::env::args().any(|a| a == "--quiet") {
         open(&page(&token));
@@ -190,9 +210,11 @@ fn main() {
         while let Ok(e) = MenuEvent::receiver().try_recv() {
             if e.id == *quit.id() { std::process::exit(0); }
             if e.id == *show.id() { open(&page(&token)); }
+            if e.id == *auto.id() { auto.set_checked(at_sign_in(Some(auto.is_checked()))); }
         }
         while let Ok(e) = TrayIconEvent::receiver().try_recv() {
             if matches!(e, TrayIconEvent::DoubleClick { .. }) { open(&page(&token)); }
+            if matches!(e, TrayIconEvent::Enter { .. }) { auto.set_checked(at_sign_in(None)); } // linking may have turned it on
         }
     }
 }
