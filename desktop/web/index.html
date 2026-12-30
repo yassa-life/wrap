@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wrap</title>
+<style>
+:root{--accent:#F2B544;--bg:#11161C;--surface:#1B232C;--text:#EEF1F4;--r:14px;--s:12px;--fs:1;--dim:color-mix(in srgb,var(--text) 64%,var(--bg));--line:color-mix(in srgb,var(--text) 14%,var(--surface));--series:#338ced;--good:#0aac23;--bad:#eb6263}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:calc(15px*var(--fs))/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif}
+main{max-width:1120px;margin:0 auto;padding:calc(var(--s)*2);display:grid;grid-template-columns:320px 1fr;gap:calc(var(--s)*2)}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+h1{font-size:calc(22px*var(--fs));margin:0}h2{font-size:calc(16px*var(--fs));margin:0 0 var(--s);font-weight:600}
+header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;gap:var(--s)}
+section{background:var(--surface);border-radius:var(--r);padding:calc(var(--s)*1.4)}
+aside,.main{display:flex;flex-direction:column;gap:calc(var(--s)*1.4);min-width:0}
+button,select,.file{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:var(--r);padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--dim)}button.go{background:var(--accent);border-color:var(--accent);color:#11161C;font-weight:600}
+button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+select{background:var(--surface)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.dim{color:var(--dim)}small{font-size:.87em}
+.peer+.peer{border-top:1px solid var(--line);margin-top:var(--s);padding-top:var(--s)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--dim);display:inline-block;margin-right:8px}.on .dot{background:var(--good)}
+#pairbox svg{display:block;width:100%;max-width:260px;border-radius:6px;background:#fff}
+.code{font-size:34px;font-variant-numeric:tabular-nums;letter-spacing:.08em;font-weight:600}
+table{width:100%;border-collapse:collapse;table-layout:fixed}td,th{text-align:left;padding:9px 8px 9px 0;border-top:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--dim);border:0;padding-top:0}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;padding-right:0}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:6px}.bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.u{display:grid;grid-template-columns:150px 1fr 76px;gap:10px;align-items:center;padding:5px 0}.u i{display:block;height:14px;background:var(--series);border-radius:0 4px 4px 0;min-width:2px}
+.u span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.act{border:0;padding:2px 8px;color:var(--dim)}.act:hover{color:var(--text)}
+#msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 18px;border-radius:var(--r);max-width:90vw}#msg:empty{display:none}
+label{display:flex;gap:8px;align-items:center}.warn{color:var(--accent)}[hidden]{display:none!important}
+</style>
+<main>
+<header><h1>Wrap</h1><span class="dim" id="me"></span></header>
+<aside>
+  <section><h2>Devices</h2><div id="peers"></div>
+    <div id="pairbox"></div>
+    <div class="row" style="margin-top:12px"><button id="pair">Link a device</button></div></section>
+  <section><h2>Clipboard</h2>
+    <label><input type="checkbox" id="auto"> Send copied text automatically</label>
+    <p class="dim"><small>Text marked secret by a password manager is never sent.</small></p>
+    <button id="clip">Send clipboard now</button></section>
+  <section><h2>Design</h2><p class="dim"><small id="tname"></small></p>
+    <div class="row"><label class="file">Open .wrap file<input type="file" id="tin" accept=".wrap,.json" hidden></label><button id="tout">Save</button><button id="tsend">Send to phone</button></div></section>
+</aside>
+<div class="main">
+  <section><h2>Send to <span id="toname">your device</span></h2>
+    <div class="row"><select id="to" aria-label="Device" hidden></select><button class="go" id="files">Choose files</button><button id="folders">Choose folders</button>
+    <label><input type="checkbox" id="move"> Move (delete here once confirmed)</label></div></section>
+  <section><div class="row" style="justify-content:space-between"><h2>Transfers <small class="dim" id="sum"></small></h2>
+    <div class="row"><button class="act" id="pall">Pause all</button><button class="act" id="rall">Resume all</button><button class="act" id="clear">Clear finished</button><button class="act" id="opend">Open folder</button></div></div>
+    <table><colgroup><col><col style="width:110px"><col style="width:150px"></colgroup><thead><tr><th>File</th><th class="n">Size</th><th class="n">Status</th></tr></thead><tbody id="jobs"></tbody></table>
+    <p class="dim" id="nojobs">Nothing has been sent yet. Choose files above, or send from your phone.</p></section>
+  <section><h2>Data used by programs on this laptop</h2>
+    <p class="dim"><small>Pick your phone's hotspot to see what used its data.</small></p>
+    <div class="row" style="margin:10px 0"><select id="net" aria-label="Network"></select><select id="days" aria-label="Period"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></div>
+    <div id="usage"></div></section>
+</div>
+</main>
+<div id="msg" role="status"></div>
+<script>
+const $=i=>document.getElementById(i);
+if(location.hash.length>1){sessionStorage.t=location.hash.slice(1);history.replaceState(null,'','/')}
+let busy={},prev={},timer;
+const say=t=>{$('msg').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',4000)};
+async function call(cmd,x={}){let r;try{r=await(await fetch('/api',{method:'POST',headers:{'x-wrap-token':sessionStorage.t||''},body:JSON.stringify({cmd,...x})})).json()}catch{throw Error('Wrap is not running')}
+  if(r&&r.err)throw Error(r.err);return r}
+const run=f=>async e=>{const b=e?.currentTarget;if(b?.disabled!==undefined&&b.tagName==='BUTTON')b.disabled=true;try{await f(e)}catch(x){say(x.message)}finally{if(b?.tagName==='BUTTON')b.disabled=false}};
+const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return(i&&n<10?n.toFixed(1):Math.round(n))+' '+u[i]};
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+const btn=(x,f,c)=>{const b=el('button',c,x);b.onclick=run(f);return b};
+const ROUTE={local:'Direct, no internet data',internet:'Direct over the internet',relay:'Through an encrypted relay'};
+let peersKey='',peers=[];
+const peer=()=>peers.length>1?{peer:$('to').value}:peers.length?{peer:peers[0].id}:{};
+function showStatus(s){
+  $('me').textContent=s.name;peers=s.peers;
+  const k=JSON.stringify([s.peers.map(p=>[p.id,p.name,p.online,p.route,p.blocked,p.data_allowed]),s.pairing]);if(k===peersKey)return;peersKey=k;
+  $('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>{const d=el('div','peer'+(p.online?' on':''));const h=el('div');h.append(el('span','dot'),el('strong','',p.name));d.append(h,el('small','dim',p.online?ROUTE[p.route]:'Offline. Files wait in the queue.'));
+    if(p.blocked){d.append(el('p','warn','Waiting: sending now would use mobile data.'),btn('Use mobile data',()=>call('allow_data',{peer:p.id,yes:true})))}
+    const r=el('div','row');r.style.marginTop='8px';
+    if(p.online)r.append(btn('Ping',async()=>say(p.name+' answered in '+Math.round((await call('ping',{peer:p.id})).ms)+' ms'),'act'),btn('Ring',()=>call('ring',{peer:p.id,on:true}),'act'));
+    r.append(btn('Unlink',async()=>{if(confirm('Unlink '+p.name+'? Waiting transfers are cancelled.'))await call('unpair',{peer:p.id})},'act'));d.append(r);return d}):[el('p','dim','No device linked yet.')]));
+  $('to').hidden=s.peers.length<2;$('to').replaceChildren(...s.peers.map(p=>new Option(p.name,p.id)));$('toname').textContent=s.peers.length===1?s.peers[0].name:'your device';
+  if(s.pairing?.role==='host'){$('pairbox').replaceChildren(el('p','',s.pairing.name+' wants to link. Does it show this code?'),el('div','code',s.pairing.code),(()=>{const r=el('div','row');r.append(btn('Yes, link it',()=>call('pair_answer',{yes:true}),'go'),btn('No',()=>call('pair_answer',{yes:false})));return r})());pairing=true}
+  else if(pairing){$('pairbox').replaceChildren();pairing=false}}
+let pairing=false;
+const LABEL={queued:'Waiting',active:'',waiting:'Waiting for sender',paused:'Paused',done:'Done',failed:'Failed',cancelled:'Cancelled'};
+function showJobs(js){
+  const now=performance.now();$('nojobs').hidden=js.length>0;
+  const left=js.filter(j=>['queued','active','waiting'].includes(j.state));$('sum').textContent=left.length?left.length+' left':'';
+  $('jobs').replaceChildren(...js.map(j=>{const tr=el('tr'),a=el('td'),b=el('td','n',size(j.size)),c=el('td','n');
+    const nm=el('div','name',(j.dir==='in'?'↓ ':'↑ ')+j.rel);nm.title=j.path||j.rel;a.append(nm);let st=LABEL[j.state]??j.state;
+    if(j.state==='active'){const o=prev[j.id];let v=o?.v||0;if(o&&now-o.t>900){v=(j.done-o.d)/((now-o.t)/1000);prev[j.id]={t:now,d:j.done,v}}else if(!o)prev[j.id]={t:now,d:j.done,v:0};st=v>0?size(v)+'/s':'Starting'}
+    if(['active','paused','waiting','queued'].includes(j.state)&&j.done){const w=el('div','bar'),i=el('i');i.style.width=(j.size?100*j.done/j.size:100)+'%';w.append(i);a.append(w)}
+    if(j.error)a.append(el('small','dim',j.error));c.append(el('div','',st));
+    const act=(t,cmd)=>btn(t,()=>call(cmd,{id:j.id}),'act');
+    if(['active','queued'].includes(j.state))c.append(act('Pause','pause'));if(j.state==='paused'||(j.state==='failed'&&j.dir==='out'))c.append(act(j.state==='failed'?'Retry':'Resume','resume'));
+    if(!['done','cancelled'].includes(j.state))c.append(act('Cancel','cancel'));tr.append(a,b,c);return tr}))}
+function theme(t){const r=document.documentElement.style;r.setProperty('--accent',t.accent);r.setProperty('--bg',t.background);r.setProperty('--surface',t.surface);r.setProperty('--text',t.text);r.setProperty('--r',t.radius+'px');r.setProperty('--s',t.spacing+'px');r.setProperty('--fs',t.font_scale);$('tname').textContent='Using "'+t.name+'"';themeText=JSON.stringify(t,null,2)}
+let themeText='',themeRaw='';
+async function usage(){const n=$('net').value;if(!n)return;const {apps}=await call('usage',{network:n,days:+$('days').value});const max=Math.max(1,...apps.map(a=>a.down+a.up));
+  $('usage').replaceChildren(...(apps.length?apps.slice(0,12).map(a=>{const d=el('div','u'),b=el('i'),w=el('span');b.style.width=100*(a.down+a.up)/max+'%';w.append(b);d.title=a.app+': '+size(a.down)+' down, '+size(a.up)+' up';d.append(el('span','name',a.app),w,el('span','',size(a.down+a.up)));return d}):[el('p','dim','No recorded use on this network in that time.')]))}
+async function tick(){if(document.hidden)return;try{const[s,j,t,n]=await Promise.all([call('status'),call('jobs',{limit:200}),call('theme_get'),call('notice')]);showStatus(s);showJobs(j.jobs);const k=JSON.stringify(t);if(k!==themeRaw){themeRaw=k;theme(t)}if(n?.text)say(n.text)}catch(e){$('me').textContent=e.message}}
+const send=(pick)=>run(async()=>{const{paths}=await call(pick);if(paths.length){const r=await call('send',{paths,move:$('move').checked,...peer()});say(r.queued+(r.queued===1?' file queued':' files queued'))}});
+$('files').onclick=send('pick_files');$('folders').onclick=send('pick_folders');
+$('pair').onclick=run(async()=>{const r=await call('pair_start');const d=el('div');d.innerHTML=r.svg||'';$('pairbox').replaceChildren(el('p','','In Wrap on your phone, open Link and scan this. It works once, for 3 minutes.'),d,btn('Copy as text',async()=>{await navigator.clipboard.writeText(r.uri);say('Pairing code copied')},'act'))});
+$('clip').onclick=run(async()=>{await call('clip_now');say('Clipboard sent')});
+$('auto').onchange=run(e=>call('setting',{k:'ui_clip_auto',v:$('auto').checked?'1':'0'}));
+$('pall').onclick=run(()=>call('pause'));$('rall').onclick=run(()=>call('resume'));$('clear').onclick=run(()=>call('clear'));$('opend').onclick=run(()=>call('open_downloads'));
+$('tin').onchange=run(async()=>{const f=$('tin').files[0];$('tin').value='';if(f){await call('theme_set',{text:await f.text()});say('Design loaded')}});
+$('tout').onclick=()=>{const a=el('a');a.href='data:application/json;charset=utf-8,'+encodeURIComponent(themeText);a.download='design.wrap';a.click()};
+$('tsend').onclick=run(async()=>{await call('theme_send',peer());say('Design sent')});
+$('net').onchange=$('days').onchange=run(usage);
+run(async()=>{const s=await call('setting',{k:'ui_clip_auto'});$('auto').checked=s.v!=='0';const{networks}=await call('networks');$('net').replaceChildren(...networks.map(n=>new Option(n,n)));await usage()})();
+tick();setInterval(tick,1000);document.onvisibilitychange=tick;
+</script>
+</html>
