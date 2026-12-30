@@ -46,7 +46,7 @@ fn run(a: &App, m: Value) -> Value {
             r
         }
         "clip_now" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-            Ok(t) => core(a, json!({"cmd":"clip","text":t})),
+            Ok(t) => core(a, json!({"cmd":"clip","text":t,"secret":clipboard_is_private()})),
             Err(_) => json!({"err":"the clipboard has no text"}),
         },
         "notice" => std::mem::take(&mut *a.notice.lock().unwrap()),
@@ -68,11 +68,11 @@ async fn api(State(a): State<Arc<App>>, h: HeaderMap, body: Bytes) -> Response {
     }
 }
 
-/// Password managers mark copied secrets with these formats; those are never sent.
+/// Password managers mark copied secrets with these formats. They are never sent by themselves, and stay marked when sent by hand.
 fn clipboard_is_private() -> bool {
     use windows::{Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW}, core::w};
     unsafe {
-        [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")].into_iter()
+        [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore"), w!("CanIncludeInClipboardHistory")].into_iter()
             .any(|n| IsClipboardFormatAvailable(RegisterClipboardFormatW(n)).is_ok())
     }
 }

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipData
+import app.wrap.power.FROM_LAPTOP
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -94,9 +95,9 @@ class LinkService : Service() {
     private fun handle(e: org.json.JSONObject) {
         when (e.getString("e")) {
             "clip" -> main.post {
-                val clip = ClipData.newPlainText("From laptop", e.getString("text"))
-                // Hidden in Android's preview bubble: it may be a password.
-                clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+                val clip = ClipData.newPlainText(FROM_LAPTOP, e.getString("text"))
+                // Only secrets are marked: keyboards such as Gboard keep marked text out of their clipboard.
+                if (e.optBoolean("secret")) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
             }
             "ring" -> main.post { if (e.optBoolean("on", true)) startRing() else ring?.stop() }

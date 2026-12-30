@@ -39,6 +39,7 @@ class ClipWatch {
     fun current(): String? = shareable(call("getPrimaryClip") as ClipData?)
 }
 
-/** Passwords are marked secret by their apps, and text from the laptop is marked by us, so neither is sent back out. */
-fun shareable(c: ClipData?): String? = c?.takeIf { it.itemCount > 0 && it.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) != true }
+const val FROM_LAPTOP = "From laptop (Wrap)"
+/** Passwords are marked secret by their apps, and text from the laptop carries our label, so neither is sent back out. */
+fun shareable(c: ClipData?): String? = c?.takeIf { it.itemCount > 0 && it.description?.label != FROM_LAPTOP && it.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) != true }
     ?.getItemAt(0)?.text?.toString()?.takeIf { it.isNotEmpty() && it.length <= 100_000 }
