@@ -54,6 +54,11 @@ class LogicTest {
         val p = app.wrap.measure.toScreen(m, floatArrayOf(1f, 1f, -2f), 100f, 200f)!!
         assertEquals(75f, p.x, .01f); assertEquals(50f, p.y, .01f); assertNull(app.wrap.measure.toScreen(m, floatArrayOf(0f, 0f, 1f), 100f, 200f))
     }
+    @Test fun rowsStayWhenSwitched() {
+        val rows = listOf("a", "b", "c", "d")
+        assertEquals(rows, arrange(rows, listOf("a", "c"))); assertEquals(rows, arrange(rows, emptyList()))
+        assertEquals("moving changes places with the chosen row above", listOf("c", "b", "a", "d"), arrange(rows, listOf("c", "a")))
+    }
     @Test fun buttonsMatchTheEngine() {
         val names = Regex("ACTIONS: \\[&str; \\d+] = \\[(.*?)];").find(java.io.File("../../core/src/wrap.rs").readText())!!.groupValues[1].split(", ").map { it.trim('"') }
         assertEquals("the engine refuses a design with a button it does not know", names.toSet(), ACTIONS.keys)

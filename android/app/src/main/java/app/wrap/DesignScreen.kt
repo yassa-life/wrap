@@ -72,10 +72,13 @@ private fun Colour(name: String, v: Color, done: (Color) -> Unit) {
             Box(Modifier.fillMaxWidth().height(56.dp).clip(look.shape).background(now)); Line("Hue", ""); Slider(h, { h = it }, valueRange = 0f..360f); Line("Strength", ""); Slider(s, { s = it }); Line("Brightness", ""); Slider(b, { b = it }) } })
     }
 }
+/** Keeps every row where it is when it is switched, or the next tap lands on another one. Only the chosen ones trade places, to follow their order. */
+internal fun arrange(rows: List<String>, on: List<String>): List<String> { val next = on.iterator(); return rows.map { if (it in on) next.next() else it } }
 @Composable
 private fun Order(all: Map<String, String>, on: List<String>, done: (List<String>) -> Unit) {
-    (on + all.keys.filter { it !in on }).forEach { id ->
+    val kept = remember { arrayOf(on + all.keys.filter { it !in on }) }; val rows = arrange(kept[0], on); kept[0] = rows
+    rows.forEach { id ->
         val i = on.indexOf(id)
-        Row(verticalAlignment = Alignment.CenterVertically) { Text(all[id] ?: id, Modifier.weight(1f)); if (i > 0) TextButton({ done(on.toMutableList().apply { removeAt(i); add(i - 1, id) }) }) { Text("Move up") }; Switch(i >= 0, { done(if (i >= 0) on - id else on + id) }) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Text(all[id] ?: id, Modifier.weight(1f)); if (i > 0) TextButton({ done(on.toMutableList().apply { removeAt(i); add(i - 1, id) }) }) { Text("Move up") }; Switch(i >= 0, { done(rows.filter { (it in on) != (it == id) }) }, Modifier.semantics { contentDescription = all[id] ?: id }) }
     }
 }

@@ -3,6 +3,7 @@ package app.wrap.link
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -12,11 +13,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +39,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.wrap.Header
@@ -171,6 +177,14 @@ fun ScreenScreen() {
     val nav = LocalNav.current; val h = hand(); val owner = LocalLifecycleOwner.current; val view = LocalView.current; val act = LocalActivity.current
     var pic by remember { mutableStateOf<ImageBitmap?>(null) }; var why by remember { mutableStateOf<String?>("Asking the laptop for its screen") }
     var keys by remember { mutableStateOf(false) }; var pace by remember { mutableStateOf(false) }
+    var full by rememberSaveable { mutableStateOf(false) }
+    BackHandler(full) { full = false }
+    DisposableEffect(full) {
+        val bars = if (full) act?.window?.let { WindowCompat.getInsetsController(it, view) } else null
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
     DisposableEffect(view) {
         view.keepScreenOn = true; act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE // sideways even when auto-rotate is off, or the picture is tiny
         onDispose { view.keepScreenOn = false; act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
@@ -198,12 +212,13 @@ fun ScreenScreen() {
                     translate((size.width - p.width * s) / 2 + at.x * p.width * s, (size.height - p.height * s) / 2 + at.y * p.height * s) { drawPath(arrow, Color.White); drawPath(arrow, Color.Black, style = Stroke(1.dp.toPx())) }
                 }
             }
+            if (full) IconButton({ full = false }, Modifier.align(Alignment.TopEnd).padding(12.dp).background(Color.Black.copy(alpha = .5f), CircleShape)) { Icon(icon("shrink"), "Leave full screen", tint = Color.White) }
         }
-        Column(Modifier.fillMaxWidth().background(look.surface).padding(horizontal = 8.dp, vertical = 4.dp), Arrangement.spacedBy(4.dp)) {
+        if (!full) Column(Modifier.fillMaxWidth().background(look.surface).padding(horizontal = 8.dp, vertical = 4.dp), Arrangement.spacedBy(4.dp)) {
             if (keys) Typing(h)
             if (pace) Speed(h)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Act("Back") { nav.back() }; Act(if (keys) "Hide keyboard" else "Keyboard") { keys = !keys }; Act("Speed") { pace = !pace }
+                Act("Back") { nav.back() }; Act("Full screen", icon("full")) { full = true }; Act(if (keys) "Hide keyboard" else "Keyboard") { keys = !keys }; Act("Speed") { pace = !pace }
                 if (!keys) Note("Slide to move, tap to click. Two fingers: slide to scroll, tap to right-click.")
             }
         }

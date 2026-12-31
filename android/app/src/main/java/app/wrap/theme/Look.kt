@@ -139,11 +139,12 @@ object Icons {
         "clipboard" to "M6,5H9V3H15V5H18V21H6Z", "ping" to "M12,4A8,8 0 1 0 12,20A8,8 0 1 0 12,4ZM12,9A3,3 0 1 1 12,15A3,3 0 1 1 12,9Z", "usb" to "M9,3H15V9H18V15L14,18V21H10V18L6,15V9H9Z",
         "tether" to "M6,3H18V21H6ZM10,17H14V18H10Z", "cleaner" to "M7,4H17V8H7ZM5,10H19L17,21H7Z", "safety" to "M12,3L20,6V12C20,17 16,20 12,21C8,20 4,17 4,12V6Z",
         "folder" to "M3,6H10L12,8H21V19H3Z", "file" to "M6,3H14L18,7V21H6Z", "distance" to "M3,8H21V16H3ZM7,8V11M11,8V12M15,8V11", "control" to "M5,3L5,18L9,14.5L11.5,20L14,19L11.5,13.5L17,13.5Z", "network" to "M4,10A12,12 0 0 1 20,10M7,13.5A7.5,7.5 0 0 1 17,13.5M10,17A3,3 0 0 1 14,17", "back" to "M14,5L7,12L14,19", "sensors" to "M3,12H7L10,5L14,19L17,12H21",
+        "full" to "M4,9V4H9M15,4H20V9M20,15V20H15M9,20H4V15", "shrink" to "M9,4V9H4M20,9H15V4M15,20V15H20M4,15H9V20",
         "lock" to "M6,11H18V21H6ZM8,11V8A4,4 0 0 1 16,8V11", "unlock" to "M6,11H18V21H6ZM8,11V8A4,4 0 0 1 15.5,6", "ring" to "M6,17V11A6,6 0 0 1 18,11V17L20,19H4ZM10,21.5H14", "screen" to "M3,5H21V16H3ZM8,20H16",
     )
     private val made = HashMap<String, ImageVector>()
     fun get(name: String, style: String): ImageVector = made.getOrPut("$name/$style") {
-        val open = name == "back" || name == "sensors" || name == "network"
+        val open = name in setOf("back", "sensors", "network", "full", "shrink")
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(addPathNodes(paths.getValue(name)), fill = if (style == "solid" && !open) SolidColor(Color.Black) else null,
             stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
     }

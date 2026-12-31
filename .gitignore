@@ -7,3 +7,16 @@ local.properties
 *.aab
 *.jks
 android/app/src/main/jniLibs/
+
+# Private keys / certs — never commit
+*.key
+*.pem
+*.p12
+*.pfx
+*.keystore
+
+# Unrelated scratch / security-lab material kept out of this repo
+wifi-eap-lab/
+drop.cmd
+drop.mjs
+drop.test.mjs
