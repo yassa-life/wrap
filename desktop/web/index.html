@@ -79,16 +79,16 @@ let peersKey='',peers=[];
 const peer=()=>peers.length>1?{peer:$('to').value}:peers.length?{peer:peers[0].id}:{};
 function showStatus(s){
   $('me').textContent=s.name;peers=s.peers;
-  const k=JSON.stringify([s.peers.map(p=>[p.id,p.name,p.online,p.route,p.blocked,p.data_allowed]),s.pairing]);if(k===peersKey)return;peersKey=k;
+  const k=JSON.stringify([s.peers.map(p=>[p.id,p.name,p.online,p.route,p.blocked,p.data_allowed,ringing[p.id]>Date.now()]),s.pairing]);if(k===peersKey)return;peersKey=k;
   $('peers').replaceChildren(...(s.peers.length?s.peers.map(p=>{const d=el('div','peer'+(p.online?' on':''));const h=el('div');h.append(el('span','dot'),el('strong','',p.name));d.append(h,el('small','dim',p.online?ROUTE[p.route]:'Offline. Files wait in the queue.'));
     if(p.blocked){d.append(el('p','warn','Waiting: sending now would use mobile data.'),btn('Use mobile data',()=>call('allow_data',{peer:p.id,yes:true})))}
     const r=el('div','row');r.style.marginTop='8px';
-    if(p.online)r.append(btn('Ping',async()=>say(p.name+' answered in '+Math.round((await call('ping',{peer:p.id})).ms)+' ms'),'act'),btn('Ring',()=>call('ring',{peer:p.id,on:true}),'act'));
+    if(p.online)r.append(btn('Ping',async()=>say(p.name+' answered in '+Math.round((await call('ping',{peer:p.id})).ms)+' ms'),'act'),btn(ringing[p.id]>Date.now()?'Stop ringing':'Ring',async()=>{const on=!(ringing[p.id]>Date.now());await call('ring',{peer:p.id,on});ringing[p.id]=on?Date.now()+30000:0;await tick()},'act'));
     r.append(btn('Unlink',async()=>{if(confirm('Unlink '+p.name+'? Waiting transfers are cancelled.'))await call('unpair',{peer:p.id})},'act'));d.append(r);return d}):[el('p','dim','No device linked yet.')]));
   $('to').hidden=s.peers.length<2;$('to').replaceChildren(...s.peers.map(p=>new Option(p.name,p.id)));$('toname').textContent=s.peers.length===1?s.peers[0].name:'your device';
   if(s.pairing?.role==='host'){$('pairbox').replaceChildren(el('p','',s.pairing.name+' wants to link. Does it show this code?'),el('div','code',s.pairing.code),(()=>{const r=el('div','row');r.append(btn('Yes, link it',()=>call('pair_answer',{yes:true}),'go'),btn('No',()=>call('pair_answer',{yes:false})));return r})());pairing=true}
   else if(pairing){$('pairbox').replaceChildren();pairing=false}}
-let pairing=false;
+let pairing=false;const ringing={};
 const LABEL={queued:'Waiting',active:'',waiting:'Waiting for sender',paused:'Paused',done:'Done',failed:'Failed',cancelled:'Cancelled'};
 function showJobs(js){
   const now=performance.now();$('nojobs').hidden=js.length>0;

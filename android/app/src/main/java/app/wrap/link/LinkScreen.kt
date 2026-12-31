@@ -110,7 +110,9 @@ private fun Peer(p: JSONObject) {
             Act("Send files", icon("send"), strong = true) { nav.go("files") }
             Act("Send clipboard", icon("clipboard"), enabled = online) { c.startActivity(Intent(c, ClipActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             Act("Ping", icon("ping"), enabled = online) { nav.act { nav.say("Answered in %.0f ms".format(Core.ask("ping", "peer" to id).getDouble("ms"))) } }
-            Act("Ring", enabled = online) { nav.act("Your laptop is beeping") { Core.ask("ring", "peer" to id, "on" to true) } }
+            var rings by remember { mutableStateOf(false) }
+            LaunchedEffect(rings) { if (rings) { kotlinx.coroutines.delay(7000); rings = false } } // about as long as the laptop beeps
+            Act(if (rings) "Stop ringing" else "Ring", enabled = online) { nav.act { val on = !rings; Core.ask("ring", "peer" to id, "on" to on); rings = on } }
             Act("Unlink") { drop = true }
         }
     }

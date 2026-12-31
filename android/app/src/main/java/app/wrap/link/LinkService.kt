@@ -12,10 +12,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
 import android.media.MediaScannerConnection
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -45,7 +42,7 @@ class Restart : android.content.BroadcastReceiver() {
 /** Keeps the link alive while the app is closed, and acts on what the laptop sends. */
 class LinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
-    private var ring: Ringtone? = null
+    private lateinit var ringer: Ringer
     @Volatile private var alive = true
     private lateinit var net: ConnectivityManager
 
@@ -63,7 +60,7 @@ class LinkService : Service() {
     override fun onBind(i: Intent?) = null
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         if (i?.action == "stop") { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
-        if (i?.action == "quiet") ring?.stop()
+        if (i?.action == "quiet") ringer.stop()
         return START_STICKY
     }
 
@@ -72,6 +69,7 @@ class LinkService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("link", "Laptop link", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel("events", "Received files", NotificationManager.IMPORTANCE_DEFAULT))
+        ringer = Ringer(this)
         startForeground(1, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         net = getSystemService(ConnectivityManager::class.java)
         thread {
@@ -111,7 +109,7 @@ class LinkService : Service() {
     }
     override fun onDestroy() {
         alive = false; capSaved.release()
-        ring?.stop()
+        ringer.stop()
         runCatching { net.unregisterNetworkCallback(watch) }
         super.onDestroy()
     }
@@ -131,7 +129,7 @@ class LinkService : Service() {
                 if (e.optBoolean("secret")) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
             }
-            "ring" -> main.post { if (e.optBoolean("on", true)) startRing() else ring?.stop() }
+            "ring" -> main.post { if (e.optBoolean("on", true)) ringer.start(act("quiet", 5)) else ringer.stop() }
             "received" -> {
                 MediaScannerConnection.scanFile(this, arrayOf(e.getString("path")), null, null)
                 getSystemService(NotificationManager::class.java).notify(3, Notification.Builder(this, "events").setSmallIcon(R.drawable.mark)
@@ -140,18 +138,6 @@ class LinkService : Service() {
             }
             "theme" -> Core.themeVersion.value++
         }
-    }
-
-    private fun startRing() {
-        ring?.stop()
-        ring = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
-            audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build() // heard even on silent
-            play()
-        }
-        getSystemService(NotificationManager::class.java).notify(4, Notification.Builder(this, "events").setSmallIcon(R.drawable.mark)
-            .setContentTitle("Your laptop is looking for this phone").addAction(Notification.Action.Builder(null, "Stop ringing", act("quiet", 5)).build())
-            .setAutoCancel(true).setContentIntent(act("quiet", 5)).setTimeoutAfter(20000).build())
-        main.postDelayed({ ring?.stop() }, 20000)
     }
 
     companion object {
