@@ -5285,6 +5285,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wrap-unlock"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "wrapcore"
 version = "0.1.0"
 dependencies = [

@@ -203,8 +203,8 @@ fn serve(i: Arc<Inner>, c: Connection) {
                     }
                     let _ = write_msg(&mut s, &json!({"mbps": n as f64 * 8e-6 / start.elapsed().as_secs_f64()})).await;
                 } else if t == "hand" {
-                    // The switch is checked for every message, so turning it off stops control at once.
-                    let on = i.db.setting("ui_control").ok().flatten().as_deref() == Some("1");
+                    // The switch is checked for every message, so turning it off stops control at once. Unlocking has its own key instead.
+                    let on = m["op"].as_str().is_some_and(|o| o.starts_with("unlock")) || i.db.setting("ui_control").ok().flatten().as_deref() == Some("1");
                     let done = if on {
                         tokio::task::spawn_blocking(move || i.hand.get().ok_or("this device cannot be controlled".to_string())?(m["op"].as_str().unwrap_or(""), &m)).await.unwrap_or_else(|_| Err("that did not work".into()))
                     } else { Err("Control is off. Turn on \"Let my phone control this laptop\" on the laptop's Wrap page.".into()) };
@@ -603,6 +603,7 @@ impl Core {
                 Ok(json!({"ms": t.elapsed().as_secs_f64() * 1000.0}))
             }
             "input" => self.block(ask(&self.live(m)?.1, json!({"t":"hand","op":"input","ev":m["ev"]}), short)),
+            "unlock" | "unlock_key" => self.block(ask(&self.live(m)?.1, json!({"t":"hand","op":m["cmd"],"key":m["key"]}), short)),
             "speed" => {
                 let (p, c) = self.live(m)?;
                 if i.blocked(&p, &c) {

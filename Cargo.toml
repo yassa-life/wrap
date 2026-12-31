@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "desktop"]
+members = ["core", "desktop", "unlock"]
 resolver = "3"
 
 [profile.release]

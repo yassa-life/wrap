@@ -77,6 +77,8 @@ fn only_controls_a_laptop_that_allows_it() {
     assert!(b.call(tap.clone())["err"].as_str().unwrap().contains("Control is off"));
     assert!(screen().is_err());
     assert!(got.lock().unwrap().is_empty(), "nothing reaches the mouse while control is off");
+    b.ok(json!({"cmd":"unlock","key":"k"}));
+    assert_eq!(got.lock().unwrap().pop().unwrap()["key"], "k", "unlocking has its own key, so it works while control is off");
     a.ok(json!({"cmd":"setting","k":"ui_control","v":"1"}));
     b.ok(tap.clone());
     assert_eq!(got.lock().unwrap()[0]["ev"][0]["k"], "click");

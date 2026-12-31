@@ -59,6 +59,7 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".link.UnlockActivity" android:exported="false" android:theme="@style/Clear" android:excludeFromRecents="true" android:taskAffinity="" />
         <activity android:name=".link.ClipActivity" android:exported="false" android:theme="@style/Clear" android:excludeFromRecents="true" android:taskAffinity="" />
         <service android:name=".link.LinkService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".link.ClipTile" android:exported="true" android:label="Send clipboard" android:icon="@drawable/mark"

@@ -136,6 +136,7 @@ private fun Typing(h: Hand) {
     var t by remember { mutableStateOf("") }; val act = LocalActivity.current; val say = LocalNav.current.say
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         Act("Lock") { h.send(Move("lock")) }
+        if (act != null) Act("Unlock") { Unlock.run(act, say) }
         listOf("Esc" to "esc", "Tab" to "tab", "Win" to "win", "←" to "left", "↑" to "up", "↓" to "down", "→" to "right", "⌫" to "back", "Copy" to "ctrl+c", "Paste" to "ctrl+v", "Undo" to "ctrl+z", "Switch app" to "alt+tab", "Close" to "alt+f4", "Vol −" to "quieter", "Vol +" to "louder", "Play" to "play").forEach { (n, k) -> Act(n) { h.key(k) } }
     }
     OutlinedTextField(t, { new -> val (gone, more) = typing(t, new); repeat(gone) { h.key("back") }; if (more.isNotEmpty()) h.send(Move("text", s = more)); t = new }, Modifier.fillMaxWidth(), label = { Text("Type on the laptop") }, singleLine = true,

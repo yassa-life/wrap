@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Wrap for Windows: tray icon plus a page on 127.0.0.1 that only this user's browser can use.
 mod hand;
+mod unlock;
 mod usage;
 
 use axum::{Router, body::Bytes, extract::State, http::{HeaderMap, StatusCode, header}, response::{Html, IntoResponse, Response}, routing::{get, post}};
@@ -64,6 +65,9 @@ fn run(a: &App, m: Value) -> Value {
             Ok(t) => core(a, json!({"cmd":"clip","text":t,"secret":clipboard_is_private()})),
             Err(_) => json!({"err":"the clipboard has no text"}),
         },
+        "unlock_info" => json!({"on": unlock::is_on()}),
+        "unlock_setup" => unlock::set_up().map_or_else(|e| json!({"err": e}), |_| json!({"on": true})),
+        "unlock_off" => unlock::turn_off().map_or_else(|e| json!({"err": e}), |_| json!({"on": false})),
         "notice" => std::mem::take(&mut *a.notice.lock().unwrap()),
         "next_event" => json!({"err":"not available here"}), // the program itself reads events
         _ => core(a, m),
@@ -163,6 +167,7 @@ fn icon() -> tray_icon::Icon {
 fn main() {
     // Without this, Windows reports a scaled-down screen and the phone would get a blurry picture.
     unsafe { let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+    if let Some(done) = std::env::args().nth(1).and_then(|a| unlock::admin(&a)) { std::process::exit(!done as i32); }
     let home = PathBuf::from(std::env::var_os("USERPROFILE").expect("USERPROFILE"));
     let data = std::env::var_os("WRAP_DATA").map(PathBuf::from).unwrap_or_else(|| home.join(".wrap"));
     let token_file = data.join("page-token");
@@ -174,6 +179,7 @@ fn main() {
         return;
     };
     let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Laptop".into());
+    let _ = unlock::FILE.set(data.join("unlock.bin"));
     let started = Core::start(Options { data_dir: data, downloads: home.join("Downloads").join("Wrap"), name, internet: true });
     let core = match started {
         Ok(c) => c,
@@ -182,7 +188,7 @@ fn main() {
             return;
         }
     };
-    core.on_hand(Box::new(|op, m| hand::act(op, m)));
+    core.on_hand(Box::new(|op, m| if op.starts_with("unlock") { unlock::act(op, m) } else { hand::act(op, m) }));
     let token = random_hex(24);
     let _ = std::fs::write(&token_file, &token);
     let app = Arc::new(App { core, token: token.clone(), last_clip: Default::default(), notice: Default::default() });
