@@ -36,6 +36,20 @@ pub extern "system" fn Java_app_wrap_link_Core_start(mut env: JNIEnv, _: JClass,
     give(&env, r.err().unwrap_or_default())
 }
 
+/// `{json}` as UTF-8, a zero byte, then the JPEG. Only the text when there is no new picture.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_wrap_link_Core_screen(mut env: JNIEnv, _: JClass, msg: JString) -> jni::sys::jbyteArray {
+    let r = match (CORE.get(), text(&mut env, &msg)) {
+        (Some(c), Ok(m)) => catch_unwind(AssertUnwindSafe(|| c.screen(&serde_json::from_str(&m).unwrap_or_default()))).unwrap_or_else(|_| Err("internal error".into())),
+        _ => Err("not started".into()),
+    };
+    let (v, jpeg) = r.unwrap_or_else(|e| (serde_json::json!({"err": e}), vec![]));
+    let mut out = v.to_string().into_bytes();
+    out.push(0);
+    out.extend(jpeg);
+    env.byte_array_from_slice(&out).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_wrap_link_Core_call(mut env: JNIEnv, _: JClass, msg: JString) -> jstring {
     let out = match (CORE.get(), text(&mut env, &msg)) {

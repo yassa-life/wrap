@@ -42,6 +42,9 @@ label{display:flex;gap:8px;align-items:center}.warn{color:var(--accent)}[hidden]
     <label><input type="checkbox" id="auto"> Send copied text automatically</label>
     <p class="dim"><small>Text marked secret by a password manager is never sent.</small></p>
     <button id="clip">Send clipboard now</button></section>
+  <section><h2>Phone control</h2>
+    <label><input type="checkbox" id="ctl"> Let my phone control this laptop</label>
+    <p class="dim"><small>Linked phones can then see this screen and use the mouse and keyboard. Turn it off when you are done.</small></p></section>
   <section><h2>Design</h2><p class="dim"><small id="tname"></small></p>
     <div class="row"><label class="file">Open .wrap file<input type="file" id="tin" accept=".wrap,.json" hidden></label><button id="tout">Save</button><button id="tsend">Send to phone</button></div></section>
 </aside>
@@ -107,13 +110,14 @@ const send=(pick)=>run(async()=>{const{paths}=await call(pick);if(paths.length){
 $('files').onclick=send('pick_files');$('folders').onclick=send('pick_folders');
 $('pair').onclick=run(async()=>{const r=await call('pair_start');const d=el('div');d.innerHTML=r.svg||'';$('pairbox').replaceChildren(el('p','','In Wrap on your phone, open Link and scan this. It works once, for 3 minutes.'),d,btn('Copy as text',async()=>{await navigator.clipboard.writeText(r.uri);say('Pairing code copied')},'act'))});
 $('clip').onclick=run(async()=>{await call('clip_now');say('Clipboard sent')});
+$('ctl').onchange=run(e=>call('setting',{k:'ui_control',v:$('ctl').checked?'1':'0'}));
 $('auto').onchange=run(e=>call('setting',{k:'ui_clip_auto',v:$('auto').checked?'1':'0'}));
 $('pall').onclick=run(()=>call('pause'));$('rall').onclick=run(()=>call('resume'));$('clear').onclick=run(()=>call('clear'));$('opend').onclick=run(()=>call('open_downloads'));
 $('tin').onchange=run(async()=>{const f=$('tin').files[0];$('tin').value='';if(f){await call('theme_set',{text:await f.text()});say('Design loaded')}});
 $('tout').onclick=()=>{const a=el('a');a.href='data:application/json;charset=utf-8,'+encodeURIComponent(themeText);a.download='design.wrap';a.click()};
 $('tsend').onclick=run(async()=>{await call('theme_send',peer());say('Design sent')});
 $('net').onchange=$('days').onchange=run(usage);
-run(async()=>{const s=await call('setting',{k:'ui_clip_auto'});$('auto').checked=s.v!=='0';const{networks}=await call('networks');$('net').replaceChildren(...networks.map(n=>new Option(n,n)));await usage()})();
+run(async()=>{const s=await call('setting',{k:'ui_clip_auto'});$('auto').checked=s.v!=='0';$('ctl').checked=(await call('setting',{k:'ui_control'})).v==='1';const{networks}=await call('networks');$('net').replaceChildren(...networks.map(n=>new Option(n,n)));await usage()})();
 tick();setInterval(tick,1000);document.onvisibilitychange=tick;
 </script>
 </html>

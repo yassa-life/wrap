@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
         val at = stack.last()
         CompositionLocalProvider(LocalNav provides nav) {
             Scaffold(containerColor = look.background, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
-                NavigationBar(containerColor = look.surface) {
+                if (at != "screen") NavigationBar(containerColor = look.surface) {
                     val top = stack.last { s -> tabs.any { it.first == s } }
                     tabs.forEach { (id, label) -> NavigationBarItem(id == top, { nav.go(id) }, { Icon(icon(id), null) }, label = { Text(label, fontSize = 12.sp) }) }
                 }
@@ -126,6 +126,8 @@ class MainActivity : ComponentActivity() {
                         "safety" -> SafetyScreen()
                         "sensors" -> SensorsScreen()
                         "distance" -> DistanceScreen()
+                        "control" -> app.wrap.link.ControlScreen()
+                        "screen" -> app.wrap.link.ScreenScreen()
                         "network" -> app.wrap.net.NetworkScreen()
                         "signal" -> app.wrap.measure.SignalScreen()
                         "design" -> DesignScreen()
@@ -142,6 +144,7 @@ fun ToolsScreen() {
     val nav = LocalNav.current
     Page("Tools") {
         listOf(
+            Triple("control", "Laptop control", "Use this phone as a mouse, or see the laptop's screen"),
             Triple("network", "Network", "Speed, Wi-Fi band and signal, devices, hotspot, ports"),
             Triple("sensors", "Sensors and hardware", "See every sensor and test it"),
             Triple("distance", "Distance", "Measure with AR or the infrared laser"),

@@ -4,6 +4,7 @@ import android.app.usage.NetworkStats
 import android.app.usage.UsageEvents
 import app.wrap.files.*
 import app.wrap.monitor.*
+import app.wrap.link.*
 import app.wrap.measure.*
 import app.wrap.net.*
 import app.wrap.power.*
@@ -52,6 +53,17 @@ class LogicTest {
         val m = FloatArray(16).also { it[0] = 1f; it[5] = 1f; it[11] = -1f }
         val p = app.wrap.measure.toScreen(m, floatArrayOf(1f, 1f, -2f), 100f, 200f)!!
         assertEquals(75f, p.x, .01f); assertEquals(50f, p.y, .01f); assertNull(app.wrap.measure.toScreen(m, floatArrayOf(0f, 0f, 1f), 100f, 200f))
+    }
+    @Test fun typesOnlyWhatChanged() {
+        assertEquals(0 to "o", typing("hell", "hello")); assertEquals(2 to "he", typing("say teh", "say the")); assertEquals(5 to "", typing("hello", ""))
+        assertEquals("an emoji is one backspace", 1 to "", typing("a😀", "a")); assertEquals("never half an emoji", 1 to "😁", typing("😀", "😁"))
+    }
+    @Test fun joinsWaitingMovesButKeepsTheirOrder() {
+        val l = merge(listOf(Move("move", 1f, 2f), Move("move", 3f, -1f), Move("click", s = "l"), Move("move", 1f), Move("click", s = "l"), Move("click", s = "l")))
+        assertEquals(listOf(Move("move", 4f, 1f), Move("click", s = "l"), Move("move", 1f), Move("click", s = "l"), Move("click", s = "l")), l)
+    }
+    @Test fun pointerIsCarefulWhenSlow() {
+        assertEquals(1.5f, pace(0f), .001f); assertEquals(1.5f, pace(.1f), .001f); assertEquals(4f, pace(1f), .001f); assertEquals("never wild", 4f, pace(50f), .001f)
     }
     @Test fun laserReadsTheMiddleInMetres() {
         val seen = FloatArray(64) { if (it % 8 < 4) 2500f else 340f }; seen[27] = 717f; seen[35] = 755f // a real reading: the edge of something 34 cm away

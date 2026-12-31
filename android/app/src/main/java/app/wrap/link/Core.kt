@@ -18,6 +18,8 @@ object Core {
     init { System.loadLibrary("wrapcore") }
     @JvmStatic private external fun start(context: Context, dir: String, downloads: String, name: String): String
     @JvmStatic private external fun call(message: String): String
+    /** The laptop's screen: JSON, a zero byte, then a JPEG if the screen changed. Blocks. */
+    @JvmStatic external fun screen(message: String): ByteArray
 
     /** Goes up whenever the design changed, from here or from the laptop. */
     val themeVersion = MutableStateFlow(0)

@@ -36,6 +36,10 @@ pub struct Options {
     pub internet: bool,
 }
 
+/// What the laptop does when a linked phone uses its mouse, keyboard or screen. Returns an answer and, for the screen, a JPEG.
+pub type Hand = dyn Fn(&str, &Value) -> Result<(Value, Vec<u8>), String> + Send + Sync;
+const MAX_PICTURE: usize = 8 << 20;
+
 struct Pairing {
     code: String,
     name: String,
@@ -58,6 +62,7 @@ pub struct Inner {
     peer_metered: Mutex<HashSet<String>>,
     data_allowed: Mutex<HashSet<String>>,
     wake: Notify,
+    hand: std::sync::OnceLock<Box<Hand>>,
     /// Set off to look for missing devices now instead of waiting for the next try.
     dial: Notify,
 }
@@ -134,6 +139,20 @@ async fn ask(c: &Connection, m: Value, wait: Duration) -> Res {
     }).await.map_err(|_| "the other device did not answer".to_string())?
 }
 
+/// One picture of the other device's screen: a message, then the JPEG it describes.
+async fn picture(c: &Connection, m: Value) -> Result<(Value, Vec<u8>), String> {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (mut s, mut r) = c.open_bi().await.map_err(txt)?;
+        write_msg(&mut s, &m).await?;
+        let _ = s.finish();
+        let v = read_msg(&mut r).await?;
+        if let Some(e) = v["err"].as_str() {
+            return Err(e.to_string());
+        }
+        Ok((v, r.read_to_end(MAX_PICTURE).await.map_err(txt)?))
+    }).await.map_err(|_| "the other device did not answer".to_string())?
+}
+
 /// Sends filler for three seconds; the receiver counts it and answers with the speed.
 async fn speed(c: &Connection) -> Res {
     tokio::time::timeout(Duration::from_secs(12), async {
@@ -183,6 +202,16 @@ fn serve(i: Arc<Inner>, c: Connection) {
                         n += k;
                     }
                     let _ = write_msg(&mut s, &json!({"mbps": n as f64 * 8e-6 / start.elapsed().as_secs_f64()})).await;
+                } else if t == "hand" {
+                    // The switch is checked for every message, so turning it off stops control at once.
+                    let on = i.db.setting("ui_control").ok().flatten().as_deref() == Some("1");
+                    let done = if on {
+                        tokio::task::spawn_blocking(move || i.hand.get().ok_or("this device cannot be controlled".to_string())?(m["op"].as_str().unwrap_or(""), &m)).await.unwrap_or_else(|_| Err("that did not work".into()))
+                    } else { Err("Control is off. Turn on \"Let my phone control this laptop\" on the laptop's Wrap page.".into()) };
+                    let (v, jpeg) = done.unwrap_or_else(|e| (json!({"err": e}), vec![]));
+                    if write_msg(&mut s, &v).await.is_ok() {
+                        let _ = s.write_all(&jpeg).await;
+                    }
                 } else {
                     let v = answer(&i, &c, &peer, &t, m).await.unwrap_or_else(|e| json!({"err": e}));
                     let _ = write_msg(&mut s, &v).await;
@@ -385,7 +414,7 @@ impl Core {
         let i = Arc::new(Inner {
             ep, db, downloads: o.downloads, receiving: Default::default(), conns: Default::default(), offer: Default::default(),
             pairing: Default::default(), events: Default::default(), progress: Default::default(), metered: AtomicBool::new(false),
-            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(), dial: Notify::new(),
+            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(), hand: Default::default(), dial: Notify::new(),
         });
         let a = i.clone();
         rt.spawn(async move {
@@ -427,6 +456,19 @@ impl Core {
     }
     fn block<F: Future>(&self, f: F) -> F::Output {
         self.rt.as_ref().unwrap().block_on(f)
+    }
+
+    /// Lets linked devices use this one's mouse, keyboard and screen, once its owner turns `ui_control` on.
+    pub fn on_hand(&self, f: Box<Hand>) {
+        let _ = self.i.hand.set(f);
+    }
+    /// The other device's screen. `seen` is the `hash` of the last picture, so an unchanged screen costs almost nothing.
+    pub fn screen(&self, m: &Value) -> Result<(Value, Vec<u8>), String> {
+        let (p, c) = self.live(m)?;
+        if self.i.blocked(&p, &c) {
+            return Err("Showing the screen would use mobile data, so it was not started.".into());
+        }
+        self.block(picture(&c, json!({"t":"hand","op":"screen","w":m["w"],"seen":m["seen"]})))
     }
 
     fn run(&self, m: &Value) -> Res {
@@ -552,6 +594,7 @@ impl Core {
                 self.block(ask(&c, json!({"t":"ping"}), short))?;
                 Ok(json!({"ms": t.elapsed().as_secs_f64() * 1000.0}))
             }
+            "input" => self.block(ask(&self.live(m)?.1, json!({"t":"hand","op":"input","ev":m["ev"]}), short)),
             "speed" => {
                 let (p, c) = self.live(m)?;
                 if i.blocked(&p, &c) {

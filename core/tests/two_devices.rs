@@ -66,6 +66,28 @@ fn finds_each_other_again_after_both_restart() {
 }
 
 #[test]
+fn only_controls_a_laptop_that_allows_it() {
+    let (a, b) = (Dev::new("Laptop"), Dev::new("Phone"));
+    let got = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let g = got.clone();
+    a.core.as_ref().unwrap().on_hand(Box::new(move |op, m| { g.lock().unwrap().push(m.clone()); Ok(if op == "screen" { (json!({"w":2,"hash":"h"}), vec![7u8; 300_000]) } else { (json!({"ok":true}), vec![]) }) }));
+    let screen = || b.core.as_ref().unwrap().screen(&json!({"w":1280}));
+    pair(&a, &b);
+    let tap = json!({"cmd":"input","ev":[{"k":"click","b":"l"}]});
+    assert!(b.call(tap.clone())["err"].as_str().unwrap().contains("Control is off"));
+    assert!(screen().is_err());
+    assert!(got.lock().unwrap().is_empty(), "nothing reaches the mouse while control is off");
+    a.ok(json!({"cmd":"setting","k":"ui_control","v":"1"}));
+    b.ok(tap.clone());
+    assert_eq!(got.lock().unwrap()[0]["ev"][0]["k"], "click");
+    let (v, jpeg) = screen().unwrap();
+    assert_eq!((v["w"].as_u64(), jpeg.len()), (Some(2), 300_000));
+    assert!(a.call(tap.clone())["err"].is_string(), "the phone cannot be controlled");
+    a.ok(json!({"cmd":"setting","k":"ui_control","v":"0"}));
+    assert!(b.call(tap)["err"].is_string(), "turning it off works at once");
+}
+
+#[test]
 fn pairs_moves_a_folder_and_shares_clipboard() {
     let (a, b) = (Dev::new("Laptop"), Dev::new("Phone"));
     assert!(b.call(json!({"cmd":"send","paths":["x"]}))["err"].is_string(), "nothing is sent before pairing");
