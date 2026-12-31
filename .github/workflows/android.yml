@@ -51,7 +51,8 @@ jobs:
           echo "=== platforms/build-tools visible on the canary channel ==="
           "$SDKMANAGER" --channel=3 --list 2>/dev/null | grep -E 'platforms;android-3[5-9]|build-tools;3[5-9]' || true
           echo "=== installing ==="
-          "$SDKMANAGER" --channel=3 "platforms;android-37" "build-tools;37.0.0"
+          # compileSdk is release(37){ minorApiLevel = 2 }, i.e. the "37.2" platform (preview platforms are versioned by minor API level).
+          "$SDKMANAGER" --channel=3 "platforms;android-37.2" "build-tools;37.0.0"
 
       - name: Build native core (libwrapcore.so) for arm64-v8a
         run: |
