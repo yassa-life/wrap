@@ -320,7 +320,7 @@ async fn keep_connected(i: Arc<Inner>) {
             }
             let (i, busy) = (i.clone(), busy.clone());
             tokio::spawn(async move {
-                if let Ok(to) = Inner::target(&p.id, &p.addrs) {
+                if let Ok(to) = Inner::target(&p.id, &format!("{},{}", p.addrs, route::at_gateways(&p.addrs, &gateways()))) {
                     if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(15), i.ep.connect(to, ALPN)).await {
                         serve(i.clone(), c.clone());
                         adopt(&i, p.id.clone(), c);
@@ -337,6 +337,14 @@ async fn keep_connected(i: Arc<Inner>) {
         }
     }
 }
+
+/// Gateways of small networks only: a phone that shares its connection has a /24, a campus or office network is larger.
+#[cfg(windows)]
+fn gateways() -> Vec<std::net::Ipv4Addr> {
+    netdev::get_interfaces().into_iter().filter(|n| n.ipv4.iter().any(|a| a.prefix_len() >= 24)).filter_map(|n| n.gateway).flat_map(|g| g.ipv4).collect()
+}
+#[cfg(not(windows))]
+fn gateways() -> Vec<std::net::Ipv4Addr> { vec![] }
 
 async fn run_queue(i: Arc<Inner>) {
     // shortcut: 3 files at once across all devices, raise if many small files feel slow

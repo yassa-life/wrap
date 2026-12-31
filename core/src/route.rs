@@ -22,6 +22,13 @@ pub fn costs_data(path: Path, metered: bool) -> bool {
     metered && path != Path::Local
 }
 
+/// Over a USB cable or a phone's own hotspot the phone gets a new address, but it is always the gateway, on the port it already uses.
+pub fn at_gateways(known: &str, gateways: &[std::net::Ipv4Addr]) -> String {
+    let mut ports: Vec<u16> = known.split(',').filter_map(|a| a.parse::<std::net::SocketAddrV4>().ok()).map(|a| a.port()).collect();
+    ports.sort(); ports.dedup();
+    gateways.iter().flat_map(|g| ports.iter().map(move |p| format!("{g}:{p}"))).collect::<Vec<_>>().join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,5 +44,12 @@ mod tests {
         assert!(costs_data(Path::Relay, true));
         assert!(costs_data(Path::Internet, true));
         assert!(!costs_data(Path::Relay, false));
+    }
+    #[test]
+    fn a_phone_that_shares_its_connection_is_the_gateway() {
+        let known = "172.28.10.67:60771,https://relay.example/,[fe80::1]:9,10.0.0.5:60771";
+        assert_eq!(at_gateways(known, &["10.1.2.3".parse().unwrap()]), "10.1.2.3:60771");
+        assert_eq!(at_gateways(known, &[]), "");
+        assert_eq!(at_gateways("", &["10.1.2.3".parse().unwrap()]), "");
     }
 }
