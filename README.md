@@ -302,3 +302,7 @@ places:
   you can't afford to be locked out of.
 
 Issues and ideas are welcome.
+
+## License
+
+[MIT](LICENSE) © 2026 Harshitha Yasiru.
