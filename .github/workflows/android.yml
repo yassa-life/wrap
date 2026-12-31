@@ -40,17 +40,20 @@ jobs:
         with:
           tool: cargo-ndk
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # Use the SDK preinstalled on the runner (ANDROID_HOME) rather than
+      # android-actions/setup-android, which still tries to install the removed
+      # legacy "tools" package and fails.
       - name: Install SDK packages
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0"
 
       - name: Build native core (libwrapcore.so) for arm64-v8a
-        env:
-          # Ubuntu runners ship an NDK and expose it via this variable; cargo-ndk reads ANDROID_NDK_HOME.
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: |
+          # Runner env context doesn't expose ANDROID_NDK_LATEST_HOME at step level, so resolve it in-shell.
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          echo "Using NDK at $ANDROID_NDK_HOME"
           cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p wrapcore
 
       - name: Build release APK
