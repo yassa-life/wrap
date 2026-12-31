@@ -77,8 +77,14 @@ jobs:
           path: Wrap-*.apk
           if-no-files-found: error
 
-      - name: Attach APK to release
+      - name: Publish APK to release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" Wrap-*.apk --clobber --repo "${{ github.repository }}"
+        run: |
+          TAG="${{ github.ref_name }}"
+          REPO="${{ github.repository }}"
+          # Create the release on first sight of the tag, then attach (or replace) the APK.
+          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$REPO" --title "Wrap ${TAG#v}" --generate-notes
+          gh release upload "$TAG" Wrap-*.apk --clobber --repo "$REPO"
