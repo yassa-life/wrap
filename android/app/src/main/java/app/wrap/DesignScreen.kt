@@ -24,16 +24,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val CARDS = linkedMapOf("link" to "Laptop link", "data" to "Data today", "battery" to "Battery", "memory" to "Memory", "storage" to "Storage", "sensors" to "Sensors")
-private val ACTIONS = linkedMapOf("send_files" to "Send files", "clipboard" to "Send clipboard", "ping" to "Ping laptop", "usb" to "USB mode", "tether" to "Hotspot", "cleaner" to "Clean up", "safety" to "Check apps")
+/** The buttons of the home page and of the laptop widget. The same names are in core/src/wrap.rs. */
+internal val ACTIONS = linkedMapOf("lock" to "Lock laptop", "unlock" to "Unlock laptop", "touchpad" to "Touchpad", "screen" to "Laptop screen", "ring" to "Ring laptop", "send_files" to "Send files", "clipboard" to "Send clipboard", "ping" to "Ping laptop", "usb" to "USB mode", "tether" to "Hotspot", "cleaner" to "Clean up", "safety" to "Check apps", "network" to "Network", "distance" to "Distance")
 private val READY = listOf(Look(), Look("Slate", "dark", Color(0xFF7FB7E6), Color(0xFF15181D), Color(0xFF20252C), Color(0xFFEDEFF2), 6f, 10f), Look("Paper", "light", Color(0xFF1F6F54), Color(0xFFF3F4F1), Color(0xFFFFFFFF), Color(0xFF1C211E), 20f, 14f), Look("Contrast", "dark", Color(0xFFFFD400), Color(0xFF000000), Color(0xFF141414), Color(0xFFFFFFFF), 0f, 12f, 1.15f, "solid"))
 
 @Composable
 fun DesignScreen() {
     val c = LocalContext.current; val nav = LocalNav.current; val l = look
-    val save = { n: Look -> nav.act { Core.ask("theme_set", "text" to n.json()); Core.themeVersion.value++ } }
+    val save = { n: Look -> nav.act { Core.ask("theme_set", "text" to n.json()); Core.themeVersion.value++; withContext(Dispatchers.IO) { refreshWidgets(c) } } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) nav.act("Design loaded") {
         val t = withContext(Dispatchers.IO) { c.contentResolver.openInputStream(u)?.use { it.readNBytesCompat(70_000) } } ?: throw WrapError("Could not read that file")
-        Core.ask("theme_set", "text" to t); Core.themeVersion.value++ } }
+        Core.ask("theme_set", "text" to t); Core.themeVersion.value++; withContext(Dispatchers.IO) { refreshWidgets(c) } } }
     val write = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { u -> if (u != null) nav.act("Design saved") { withContext(Dispatchers.IO) { c.contentResolver.openOutputStream(u, "wt")?.use { it.write(l.json().toByteArray()) } ?: throw WrapError("Could not write that file") } } }
     Page("Design", back = true) {
         Panel { Title("Design file"); Note("Everything on this page is stored in one .wrap file. Load it here or on the laptop and the whole look follows.", Modifier.padding(vertical = 6.dp))
@@ -48,7 +49,7 @@ fun DesignScreen() {
         Panel { Title("Colours")
             Colour("Accent", l.accent) { save(l.copy(name = "My design", accent = it)) }; Colour("Background", l.background) { save(l.copy(name = "My design", background = it)) }
             Colour("Cards", l.surface) { save(l.copy(name = "My design", surface = it)) }; Colour("Text", l.text) { save(l.copy(name = "My design", text = it)) } }
-        Panel { Title("Home buttons"); Order(ACTIONS, l.actions) { save(l.copy(name = "My design", actions = it)) } }
+        Panel { Title("Home and widget buttons"); Order(ACTIONS, l.actions) { save(l.copy(name = "My design", actions = it)) } }
         Panel { Title("Home cards"); Order(CARDS, l.cards) { save(l.copy(name = "My design", cards = it)) } }
     }
 }

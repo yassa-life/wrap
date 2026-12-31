@@ -54,6 +54,11 @@ class LogicTest {
         val p = app.wrap.measure.toScreen(m, floatArrayOf(1f, 1f, -2f), 100f, 200f)!!
         assertEquals(75f, p.x, .01f); assertEquals(50f, p.y, .01f); assertNull(app.wrap.measure.toScreen(m, floatArrayOf(0f, 0f, 1f), 100f, 200f))
     }
+    @Test fun buttonsMatchTheEngine() {
+        val names = Regex("ACTIONS: \\[&str; \\d+] = \\[(.*?)];").find(java.io.File("../../core/src/wrap.rs").readText())!!.groupValues[1].split(", ").map { it.trim('"') }
+        assertEquals("the engine refuses a design with a button it does not know", names.toSet(), ACTIONS.keys)
+        assertTrue(app.wrap.theme.Look().actions.all { it in names })
+    }
     @Test fun typesOnlyWhatChanged() {
         assertEquals(0 to "o", typing("hell", "hello")); assertEquals(2 to "he", typing("say teh", "say the")); assertEquals(5 to "", typing("hello", ""))
         assertEquals("an emoji is one backspace", 1 to "", typing("a😀", "a")); assertEquals("never half an emoji", 1 to "😁", typing("😀", "😁"))

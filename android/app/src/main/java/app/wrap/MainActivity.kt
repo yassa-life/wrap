@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
                         "safety" -> SafetyScreen()
                         "sensors" -> SensorsScreen()
                         "distance" -> DistanceScreen()
+                        "widgets" -> WidgetsScreen()
                         "control" -> app.wrap.link.ControlScreen()
                         "screen" -> app.wrap.link.ScreenScreen()
                         "network" -> app.wrap.net.NetworkScreen()
@@ -150,9 +151,10 @@ fun ToolsScreen() {
             Triple("distance", "Distance", "Measure with AR or the infrared laser"),
             Triple("cleaner", "Cleaner", "Duplicates, large files, old downloads"),
             Triple("safety", "App safety", "Apps from outside the Play Store"),
+            Triple("widgets", "Widgets", "Put the laptop and today's numbers on the home screen"),
             Triple("design", "Design", "Colours, corners, cards, .wrap files"),
             Triple("access", "Advanced access", "Shizuku: per-app RAM, power, USB switch"),
-        ).forEach { (id, t, s) -> Panel(onClick = { nav.go(id) }) { Line(t, "", s, { Icon(icon(when (id) { "design" -> "tools"; "access" -> "usb"; else -> id }), null, tint = look.accent) }) } }
+        ).forEach { (id, t, s) -> Panel(onClick = { nav.go(id) }) { Line(t, "", s, { Icon(icon(when (id) { "design" -> "tools"; "widgets" -> "clipboard"; "access" -> "usb"; else -> id }), null, tint = look.accent) }) } }
     }
 }
 

@@ -31,6 +31,13 @@ class ClipActivity : Activity() {
     }
 }
 
+/** The one-tap jobs of the home page and the widget. Returns what to tell the user. */
+suspend fun quick(job: String): String = when (job) {
+    "lock" -> { Core.ask("input", "ev" to listOf(org.json.JSONObject().put("k", "lock"))); "The laptop is locked" }
+    "ring" -> { Core.ask("ring", "on" to true); "Your laptop is beeping" }
+    else -> "Answered in %.0f ms".format(Core.ask("ping").getDouble("ms"))
+}
+
 fun clipAuto() = Core.go("setting", "k" to "ui_clip_auto").optString("v") != "0"
 
 /** Without Shizuku the clipboard can only be read while Wrap is in front, so a new copy is sent when it opens. */

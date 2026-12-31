@@ -38,7 +38,9 @@ import androidx.core.graphics.drawable.toBitmap
 import app.wrap.*
 import app.wrap.link.ClipActivity
 import app.wrap.link.Core
+import app.wrap.link.Unlock
 import app.wrap.link.objects
+import app.wrap.link.quick
 import app.wrap.link.routeText
 import app.wrap.power.*
 import app.wrap.theme.*
@@ -74,6 +76,7 @@ fun storage() = StatFs(Environment.getDataDirectory().path).let { it.totalBytes 
 
 @Composable
 fun HomeScreen() {
+    val act = androidx.activity.compose.LocalActivity.current
     val c = LocalContext.current; val nav = LocalNav.current; val l = look
     Page("Wrap") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -81,7 +84,14 @@ fun HomeScreen() {
                 when (a) {
                     "send_files" -> Act("Send files", icon("send"), n == 0) { nav.go("files") }
                     "clipboard" -> Act("Send clipboard", icon("clipboard"), n == 0) { c.startActivity(Intent(c, ClipActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    "ping" -> Act("Ping laptop", icon("ping"), n == 0) { nav.act { nav.say("Answered in %.0f ms".format(Core.ask("ping").getDouble("ms"))) } }
+                    "lock" -> Act("Lock laptop", icon("lock"), n == 0) { nav.act { nav.say(quick("lock")) } }
+                    "unlock" -> Act("Unlock laptop", icon("unlock"), n == 0) { act?.let { Unlock.run(it, nav.say) } }
+                    "touchpad" -> Act("Touchpad", icon("control"), n == 0) { nav.go("control") }
+                    "screen" -> Act("Laptop screen", icon("screen"), n == 0) { nav.go("screen") }
+                    "ring" -> Act("Ring laptop", icon("ring"), n == 0) { nav.act { nav.say(quick("ring")) } }
+                    "network" -> Act("Network", icon("network"), n == 0) { nav.go("network") }
+                    "distance" -> Act("Distance", icon("distance"), n == 0) { nav.go("distance") }
+                    "ping" -> Act("Ping laptop", icon("ping"), n == 0) { nav.act { nav.say(quick("ping")) } }
                     "usb" -> Act("USB mode", icon("usb"), n == 0) { nav.go("access") }
                     "tether" -> Act("Hotspot", icon("tether"), n == 0) { c.startActivity(Intent("android.settings.TETHER_SETTINGS")) }
                     "cleaner" -> Act("Clean up", icon("cleaner"), n == 0) { nav.go("cleaner") }

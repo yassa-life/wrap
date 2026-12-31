@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const CARDS: [&str; 6] = ["link", "data", "battery", "memory", "storage", "sensors"];
-pub const ACTIONS: [&str; 7] = ["send_files", "clipboard", "ping", "usb", "tether", "cleaner", "safety"];
+pub const ACTIONS: [&str; 14] = ["lock", "unlock", "touchpad", "screen", "ring", "send_files", "clipboard", "ping", "usb", "tether", "cleaner", "safety", "network", "distance"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -37,7 +37,7 @@ impl Default for Theme {
             font_scale: 1.0,
             icons: "line".into(),
             cards: CARDS.map(String::from).to_vec(),
-            actions: ["send_files", "clipboard", "usb", "cleaner"].map(String::from).to_vec(),
+            actions: ["lock", "unlock", "touchpad", "clipboard", "send_files", "ring"].map(String::from).to_vec(),
         }
     }
 }

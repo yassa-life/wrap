@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.PersistableBundle
 import app.wrap.MainActivity
 import app.wrap.R
+import app.wrap.refreshWidgets
 import app.wrap.monitor.Span
 import app.wrap.monitor.loadData
 import app.wrap.theme.size
@@ -43,6 +44,7 @@ class Restart : android.content.BroadcastReceiver() {
 class LinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var ringer: Ringer
+    private val onUnlock = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { thread { refreshWidgets(this@LinkService) } } }
     @Volatile private var alive = true
     private lateinit var net: ConnectivityManager
 
@@ -61,6 +63,10 @@ class LinkService : Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         if (i?.action == "stop") { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         if (i?.action == "quiet") ringer.stop()
+        i?.action?.takeIf { it in listOf("lock", "ring", "ping") }?.let { job -> thread {
+            val t = runCatching { Core.begin(this); kotlinx.coroutines.runBlocking { quick(job) } }.getOrElse { it.message ?: "The laptop could not be reached" }
+            main.post { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_LONG).show() }
+        } }
         return START_STICKY
     }
 
@@ -70,6 +76,7 @@ class LinkService : Service() {
         nm.createNotificationChannel(NotificationChannel("link", "Laptop link", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel("events", "Received files", NotificationManager.IMPORTANCE_DEFAULT))
         ringer = Ringer(this)
+        registerReceiver(onUnlock, android.content.IntentFilter(Intent.ACTION_USER_PRESENT))
         startForeground(1, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         net = getSystemService(ConnectivityManager::class.java)
         thread {
@@ -109,7 +116,7 @@ class LinkService : Service() {
     }
     override fun onDestroy() {
         alive = false; capSaved.release()
-        ringer.stop()
+        unregisterReceiver(onUnlock); ringer.stop()
         runCatching { net.unregisterNetworkCallback(watch) }
         super.onDestroy()
     }
@@ -130,13 +137,14 @@ class LinkService : Service() {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
             }
             "ring" -> main.post { if (e.optBoolean("on", true)) ringer.start(act("quiet", 5)) else ringer.stop() }
+            "online" -> refreshWidgets(this)
             "received" -> {
                 MediaScannerConnection.scanFile(this, arrayOf(e.getString("path")), null, null)
                 getSystemService(NotificationManager::class.java).notify(3, Notification.Builder(this, "events").setSmallIcon(R.drawable.mark)
                     .setContentTitle("Received from laptop").setContentText(e.getString("name")).setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java).putExtra("tab", "link"), PendingIntent.FLAG_IMMUTABLE)).build())
             }
-            "theme" -> Core.themeVersion.value++
+            "theme" -> { Core.themeVersion.value++; refreshWidgets(this) }
         }
     }
 
