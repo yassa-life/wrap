@@ -46,8 +46,12 @@ jobs:
       - name: Install SDK packages
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0"
+          # compileSdk 37 is an Android preview, so it lives in the canary channel (3), not stable.
+          yes | "$SDKMANAGER" --channel=3 --licenses > /dev/null 2>&1 || true
+          echo "=== platforms/build-tools visible on the canary channel ==="
+          "$SDKMANAGER" --channel=3 --list 2>/dev/null | grep -E 'platforms;android-3[5-9]|build-tools;3[5-9]' || true
+          echo "=== installing ==="
+          "$SDKMANAGER" --channel=3 "platforms;android-37" "build-tools;37.0.0"
 
       - name: Build native core (libwrapcore.so) for arm64-v8a
         run: |
