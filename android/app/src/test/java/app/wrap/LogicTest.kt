@@ -105,8 +105,9 @@ class LogicTest {
         val p = app.wrap.link.Pace(); val (low, medium, high) = app.wrap.link.Quality.entries
         fun run(windows: Int, missEvery: Int) = repeat(windows * 30) { p.next(missEvery == 0 || it % missEvery != 0) }
         run(2, 0); assertEquals(medium, p.now); run(1, 0); assertEquals(high, p.now)
-        run(1, 2); assertEquals(medium, p.now); run(1, 2); assertEquals(low, p.now); run(5, 2); assertEquals(low, p.now)
-        run(5, 0); assertEquals("does not jump back at once", low, p.now); run(7, 0); assertEquals(medium, p.now)
+        repeat(5) { run(1, 2); run(1, 0) }; assertEquals("single hiccups change nothing", high, p.now)
+        run(2, 2); assertEquals(medium, p.now); run(2, 2); assertEquals(low, p.now); run(5, 2); assertEquals(low, p.now)
+        run(5, 0); assertEquals("does not jump back at once", low, p.now); run(1, 0); assertEquals("but soon", medium, p.now)
         run(50, 5); assertEquals("a few missed pictures change nothing", medium, p.now)
     }
 

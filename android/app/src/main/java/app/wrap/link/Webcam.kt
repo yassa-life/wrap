@@ -63,11 +63,15 @@ internal enum class Quality(val label: String, val half: Boolean, val jpeg: Int)
 internal class Pace {
     var now = Quality.MEDIUM; private set
     private var seen = 0; private var missed = 0; private var calm = 0; private var patience = 3
+    private var bad = 0; private var since = 99 // windows of about a second: bad ones in a row, and all since the last change
     fun next(taken: Boolean) {
         seen++; if (!taken) missed++
         if (seen < 30) return
-        if (missed > 9) { if (now != Quality.LOW) { now = Quality.entries[now.ordinal - 1]; patience = minOf(patience * 2, 48) }; calm = 0 } // waits longer before each new try, or it would jump up and down
-        else if (missed < 4 && ++calm >= patience && now != Quality.HIGH) { now = Quality.entries[now.ordinal + 1]; calm = 0 }
+        since++; if (missed > 9) { bad++; calm = 0 } else bad = 0
+        if (bad >= 2 && now != Quality.LOW) { // one bad second is a hiccup that a smaller picture would not prevent
+            if (since < 10) patience = minOf(patience * 2, 24) else if (since > 60) patience = 3 // waits longer after a try that failed, or it would jump up and down
+            now = Quality.entries[now.ordinal - 1]; bad = 0; since = 0
+        } else if (missed < 4 && ++calm >= patience && now != Quality.HIGH) { now = Quality.entries[now.ordinal + 1]; calm = 0; since = 0 }
         seen = 0; missed = 0
     }
 }
