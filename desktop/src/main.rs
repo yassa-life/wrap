@@ -81,7 +81,7 @@ fn run(a: &App, m: Value) -> Value {
             Ok(t) => core(a, json!({"cmd":"clip","text":t,"secret":clipboard_is_private()})),
             Err(_) => json!({"err":"the clipboard has no text"}),
         },
-        "camera_info" => json!({"on": camera::installed()}),
+        "camera_info" => json!({"on": camera::installed(), "can": camera::possible()}),
         "camera_setup" => unlock::elevated("--install-camera").map_or_else(|e| json!({"err": e}), |_| json!({"on": true})),
         "camera_off" => unlock::elevated("--remove-camera").map_or_else(|e| json!({"err": e}), |_| json!({"on": false})),
         "unlock_info" => json!({"on": unlock::is_on()}),
@@ -104,15 +104,24 @@ fn run(a: &App, m: Value) -> Value {
 }
 
 async fn api(State(a): State<Arc<App>>, h: HeaderMap, body: Bytes) -> Response {
-    // Host check stops DNS rebinding; the token stops other pages and other users of this laptop.
-    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    if get("host") != format!("127.0.0.1:{PORT}") || get("x-wrap-token") != a.token {
-        return (StatusCode::FORBIDDEN, r#"{"err":"open Wrap from its tray icon"}"#).into_response();
-    }
+    if !from_page(&a, &h) { return (StatusCode::FORBIDDEN, r#"{"err":"open Wrap from its tray icon"}"#).into_response(); }
     let Ok(m) = serde_json::from_slice::<Value>(&body) else { return StatusCode::BAD_REQUEST.into_response() };
     match tokio::task::spawn_blocking(move || run(&a, m)).await {
         Ok(v) => ([(header::CONTENT_TYPE, "application/json")], v.to_string()).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+fn from_page(a: &App, h: &HeaderMap) -> bool {
+    // Host check stops DNS rebinding; the token stops other pages and other users of this laptop.
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    get("host") == format!("127.0.0.1:{PORT}") && get("x-wrap-token") == a.token
+}
+/// The phone's camera for the page. The body is the number of the picture it already has.
+async fn camera_picture(State(a): State<Arc<App>>, h: HeaderMap, had: String) -> Response {
+    if !from_page(&a, &h) { return StatusCode::FORBIDDEN.into_response(); }
+    match tokio::task::spawn_blocking(move || camera::preview(had.parse().unwrap_or(0))).await {
+        Ok(Some((n, turn, jpeg))) => ([("x-n", n.to_string()), ("x-turn", turn.to_string()), ("content-type", "image/jpeg".into())], jpeg.to_vec()).into_response(),
+        _ => StatusCode::NO_CONTENT.into_response(),
     }
 }
 
@@ -225,14 +234,14 @@ fn main() {
     let _ = std::fs::write(&token_file, &token);
     let app = Arc::new(App { core, token: token.clone(), last_clip: Default::default(), notice: Default::default(), shared });
     let eye = app.clone();
-    let _ = camera::LOOK.set(Box::new(move |p| eye.core.look(p)));
+    let _ = camera::LOOK.set(Box::new(move |p, live| eye.core.look(p, live)));
     let (a, b) = (app.clone(), app.clone());
     std::thread::spawn(move || watch_events(a));
     std::thread::spawn(move || watch_clipboard(b));
     let csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'";
     let web = Router::new()
         .route("/", get(move || async move { ([(header::CONTENT_SECURITY_POLICY, csp)], Html(PAGE)) }))
-        .route("/api", post(api)).with_state(app);
+        .route("/api", post(api)).route("/camera", post(camera_picture)).with_state(app);
     rt.spawn(async move { axum::serve(listener, web).await });
 
     use tray_icon::{TrayIconBuilder, TrayIconEvent, menu::{CheckMenuItem, Menu, MenuEvent, MenuItem}};

@@ -21,13 +21,28 @@ const H: usize = 720;
 
 type Picture = std::result::Result<(Value, Vec<u8>), String>;
 /// Fetches the next picture from that phone, set once at start.
-pub static LOOK: OnceLock<Box<dyn Fn(&str) -> Picture + Send + Sync>> = OnceLock::new();
+pub static LOOK: OnceLock<Box<dyn Fn(&str, bool) -> Picture + Send + Sync>> = OnceLock::new();
 /// The newest picture, ready for Windows, and its number.
 static SHOWN: (Mutex<(u64, Option<Arc<Vec<u8>>>)>, Condvar) = (Mutex::new((0, None)), Condvar::new());
+/// The same picture as it came from the phone, and how far to turn it, for the page.
+static CAME: Mutex<Option<(u64, Arc<Vec<u8>>)>> = Mutex::new(None);
+/// When the page last asked for a picture.
+static PAGE: Mutex<Option<Instant>> = Mutex::new(None);
 /// How many programs are watching, through Windows' camera service.
 static WATCHING: AtomicUsize = AtomicUsize::new(0);
 /// The camera that was started last, and whether it has to stop.
 static ON: Mutex<Option<(Arc<AtomicBool>, thread::JoinHandle<()>)>> = Mutex::new(None);
+
+fn live() -> bool { ON.lock().unwrap().as_ref().is_some_and(|(s, _)| !s.load(SeqCst)) }
+/// The next picture after number `had` for the page: its number, how far to turn it, and the JPEG. Empty when none came within a second, `None` when the camera is off.
+pub fn preview(had: u64) -> Option<(u64, u64, Arc<Vec<u8>>)> {
+    if !live() { return None; }
+    *PAGE.lock().unwrap() = Some(Instant::now());
+    let s = SHOWN.1.wait_timeout_while(SHOWN.0.lock().unwrap(), Duration::from_secs(1), |s| s.0 == had).unwrap().0;
+    if s.0 == had { return Some((had, 0, Default::default())); }
+    let (turn, jpeg) = CAME.lock().unwrap().clone()?;
+    Some((s.0, turn, jpeg))
+}
 
 pub fn installed() -> bool { place("wrap_camera.dll").is_ok_and(|d| d.is_file()) }
 
@@ -85,19 +100,26 @@ fn offer(stop: &Arc<AtomicBool>, peer: String, tell: std::sync::mpsc::Sender<std
         }
     };
     let seen = Arc::new(Mutex::new(Instant::now())); let last = Arc::new(AtomicU64::new(0));
-    // Three at once, so the time a request needs to travel does not slow the picture down.
-    let all: Vec<_> = (0..3).map(|_| { let (stop, seen, last, peer) = (stop.clone(), seen.clone(), last.clone(), peer.clone()); thread::spawn(move || fetch(&stop, &seen, &last, &peer)) }).collect();
+    // Several at once, so the time a request needs to travel does not slow the picture down.
+    let all: Vec<_> = (0..4).map(|_| { let (stop, seen, last, peer) = (stop.clone(), seen.clone(), last.clone(), peer.clone()); thread::spawn(move || fetch(&stop, &seen, &last, &peer)) }).collect();
     while !stop.load(SeqCst) && seen.lock().unwrap().elapsed() < Duration::from_secs(20) { thread::sleep(Duration::from_millis(200)); }
     stop.store(true, SeqCst);
     for t in all { let _ = t.join(); }
     unsafe { let _ = camera.Remove(); let _ = camera.Shutdown(); let _ = MFShutdown(); }
 }
+type Make = unsafe extern "system" fn(i32, i32, i32, PCWSTR, PCWSTR, *const GUID, u32, *mut *mut std::ffi::c_void) -> HRESULT;
 /// Looked up while running, because Windows 10 has no such function and Wrap would not start there at all.
-fn create() -> Result<IMFVirtualCamera> {
-    type Make = unsafe extern "system" fn(i32, i32, i32, PCWSTR, PCWSTR, *const GUID, u32, *mut *mut std::ffi::c_void) -> HRESULT;
+fn maker() -> Result<Make> {
     unsafe {
         let l = LoadLibraryExW(w!("mfsensorgroup.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)?;
-        let f: Make = std::mem::transmute(GetProcAddress(l, s!("MFCreateVirtualCamera")).ok_or(E_NOTIMPL)?);
+        Ok(std::mem::transmute::<unsafe extern "system" fn() -> isize, Make>(GetProcAddress(l, s!("MFCreateVirtualCamera")).ok_or(E_NOTIMPL)?))
+    }
+}
+/// Whether this Windows can have a camera like this at all.
+pub fn possible() -> bool { maker().is_ok() }
+fn create() -> Result<IMFVirtualCamera> {
+    let f = maker()?;
+    unsafe {
         let (id, mut c) = (HSTRING::from(ID), std::ptr::null_mut());
         f(MFVirtualCameraType_SoftwareCameraSource.0, MFVirtualCameraLifetime_Session.0, MFVirtualCameraAccess_CurrentUser.0, w!("Wrap camera"), PCWSTR(id.as_ptr()), std::ptr::null(), 0, &mut c).ok()?;
         let c = IMFVirtualCamera::from_raw(c);
@@ -111,15 +133,17 @@ fn fetch(stop: &AtomicBool, seen: &Mutex<Instant>, last: &AtomicU64, peer: &str)
     let Some(look) = LOOK.get() else { return };
     while !stop.load(SeqCst) {
         // Nobody is watching: one picture a second is enough to know that the phone is still there.
-        if WATCHING.load(SeqCst) == 0 { thread::sleep(Duration::from_secs(1)); }
-        let Ok((v, jpeg)) = look(peer) else { thread::sleep(Duration::from_secs(1)); continue };
+        let live = WATCHING.load(SeqCst) > 0 || PAGE.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+        if !live { thread::sleep(Duration::from_secs(1)); }
+        let Ok((v, jpeg)) = look(peer, live) else { thread::sleep(Duration::from_secs(1)); continue };
         *seen.lock().unwrap() = Instant::now();
         let n = v["n"].as_u64().unwrap_or(0);
         if jpeg.is_empty() || n <= last.load(SeqCst) { continue; }
         let Ok((w, h, bgr)) = unpack(&jpeg) else { continue };
-        let p = nv12(&bgr, w, h, v["turn"].as_u64().unwrap_or(0) as usize, W, H);
+        let turn = v["turn"].as_u64().unwrap_or(0);
+        let p = nv12(&bgr, w, h, turn as usize, W, H);
         let mut s = SHOWN.0.lock().unwrap();
-        if last.fetch_max(n, SeqCst) < n { *s = (s.0 + 1, Some(Arc::new(p))); SHOWN.1.notify_all(); }
+        if last.fetch_max(n, SeqCst) < n { *s = (s.0 + 1, Some(Arc::new(p))); *CAME.lock().unwrap() = Some((turn, Arc::new(jpeg))); SHOWN.1.notify_all(); }
     }
 }
 fn unpack(jpeg: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
@@ -146,11 +170,14 @@ fn nv12(bgr: &[u8], w: usize, h: usize, turn: usize, to_w: usize, to_h: usize) -
     let mut out = vec![16; to_w * to_h * 3 / 2];
     out[to_w * to_h..].fill(128);
     let (light, colour) = out.split_at_mut(to_w * to_h);
+    // Where one step to the right leads in the original. Worked out once, because this runs for every dot of every picture.
+    let step = match turn { 90 => -(w as isize), 180 => -1, 270 => w as isize, _ => 1 };
+    let across: Vec<isize> = (0..fw).map(|x| (x * tw / fw) as isize * step).collect();
     for y in 0..fh {
-        for x in 0..fw {
-            let (a, b) = (x * tw / fw, y * th / fh);
-            let (sx, sy) = match turn { 90 => (b, h - 1 - a), 180 => (w - 1 - a, h - 1 - b), 270 => (w - 1 - b, a), _ => (a, b) };
-            let p = &bgr[(sy * w + sx) * 3..][..3];
+        let b = y * th / fh;
+        let row = match turn { 90 => (h - 1) * w + b, 180 => (h - b) * w - 1, 270 => w - 1 - b, _ => b * w } as isize;
+        for (x, a) in across.iter().enumerate() {
+            let p = &bgr[(row + a) as usize * 3..][..3];
             let (b, g, r) = (p[0] as i32, p[1] as i32, p[2] as i32);
             light[(y + y0) * to_w + x + x0] = ((66 * r + 129 * g + 25 * b + 4224) >> 8) as u8;
             if x % 2 == 0 && y % 2 == 0 {
@@ -188,7 +215,7 @@ fn hand_over(mut f: File) {
             let s = SHOWN.1.wait_timeout_while(SHOWN.0.lock().unwrap(), Duration::from_millis(500), |s| s.0 == had).unwrap().0;
             had = s.0; s.1.clone()
         };
-        let live = ON.lock().unwrap().as_ref().is_some_and(|(s, _)| !s.load(SeqCst));
+        let live = live();
         if f.write_all(p.as_deref().filter(|_| live).map_or(dark(), |p| p)).is_err() { return; }
     }
 }

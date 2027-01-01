@@ -97,6 +97,17 @@ class LogicTest {
         // 4 x 2 pixels, rows padded to 6, colours two apart and the last padding missing, as Android hands them out.
         val y = byteArrayOf(1, 2, 3, 4, 0, 0, 5, 6, 7, 8)
         assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 30, 20, 31, 21), app.wrap.link.pack(4, 2, y, 6, byteArrayOf(20, 0, 21), byteArrayOf(30, 0, 31), 6, 2))
+        val big = ByteArray(16) { (it / 4 * 10).toByte() } // four rows of 0, 10, 20, 30
+        assertArrayEquals(byteArrayOf(5, 5, 25, 25, 9, 7), app.wrap.link.pack(4, 4, big, 4, byteArrayOf(7, 0, 0, 0), byteArrayOf(9, 0, 0, 0), 2, 1, true))
+    }
+
+    @Test fun cameraQualityFollowsTheNetwork() {
+        val p = app.wrap.link.Pace(); val (low, medium, high) = app.wrap.link.Quality.entries
+        fun run(windows: Int, missEvery: Int) = repeat(windows * 30) { p.next(missEvery == 0 || it % missEvery != 0) }
+        run(2, 0); assertEquals(medium, p.now); run(1, 0); assertEquals(high, p.now)
+        run(1, 2); assertEquals(medium, p.now); run(1, 2); assertEquals(low, p.now); run(5, 2); assertEquals(low, p.now)
+        run(5, 0); assertEquals("does not jump back at once", low, p.now); run(7, 0); assertEquals(medium, p.now)
+        run(50, 5); assertEquals("a few missed pictures change nothing", medium, p.now)
     }
 
     @Test fun sortsBothWaysWithFoldersFirst() {

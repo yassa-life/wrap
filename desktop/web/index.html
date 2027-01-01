@@ -31,6 +31,7 @@ th{font-weight:500;color:var(--dim);border:0;padding-top:0}td.n,th.n{text-align:
 .act{border:0;padding:2px 8px;color:var(--dim)}.act:hover{color:var(--text)}
 #msg{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 18px;border-radius:var(--r);max-width:90vw}#msg:empty{display:none}
 label{display:flex;gap:8px;align-items:center}.warn{color:var(--accent)}[hidden]{display:none!important}
+dialog{max-width:420px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:var(--r);padding:calc(var(--s)*2)}dialog::backdrop{background:#000a}
 </style>
 <main>
 <header><h1>Wrap</h1><span class="dim" id="me"></span></header>
@@ -57,6 +58,10 @@ label{display:flex;gap:8px;align-items:center}.warn{color:var(--accent)}[hidden]
     <div class="row"><label class="file">Open .wrap file<input type="file" id="tin" accept=".wrap,.json" hidden></label><button id="tout">Save</button><button id="tsend">Send to phone</button></div></section>
 </aside>
 <div class="main">
+  <dialog id="camask" aria-labelledby="camq"><h2 id="camq">Add the Wrap camera to this laptop?</h2>
+    <p>Then Zoom, Teams and your browser can use your phone as a camera. Windows asks for your permission once.</p>
+    <div class="row"><button class="go" id="camyes">Install</button><button id="camno">Skip</button></div><p class="dim"><small>You can also do this later under Phone camera.</small></p></dialog>
+  <section id="eye" hidden><h2>Phone camera</h2><canvas id="cam" role="img" aria-label="Live picture from the phone's camera" style="display:block;max-width:100%;max-height:60vh;margin:auto;border-radius:var(--r)"></canvas></section>
   <section><h2>Send to <span id="toname">your device</span></h2>
     <div class="row"><select id="to" aria-label="Device" hidden></select><button class="go" id="files">Choose files</button><button id="folders">Choose folders</button>
     <label><input type="checkbox" id="move"> Move (delete here once confirmed)</label></div></section>
@@ -121,8 +126,15 @@ $('clip').onclick=run(async()=>{await call('clip_now');say('Clipboard sent')});
 const unlock=on=>{$('unoff').hidden=!on;$('unset').textContent=on?'Set up again':'Set up phone unlock';$('untext').textContent=on?'Your password is stored encrypted on this laptop, and only your phone can open it. Set it up again after changing your password. It does not work right after a restart, before you sign in.':'Unlock this laptop with your fingerprint on the phone. You type your Microsoft account password once, and Windows asks for permission.'};
 $('unset').onclick=run(async()=>{unlock((await call('unlock_setup')).on);say('Now open Tools, Laptop control, Unlock on your phone within 10 minutes')});
 $('unoff').onclick=run(async()=>{unlock((await call('unlock_off')).on);say('Phone unlock was removed')});
-const camera=on=>{$('camset').hidden=on;$('camoff').hidden=!on;$('camtext').textContent=on?'Open Tools, Webcam on your phone and press Start. Then choose "Wrap camera" in Zoom, Teams or your browser.':'Use your phone as a camera for this laptop over Wi-Fi. Windows asks for your permission once.'};
-$('camset').onclick=run(async()=>{camera((await call('camera_setup')).on);say('The camera is ready. Start it on your phone')});
+const camera=(on,can=true)=>{$('camset').hidden=on||!can;$('camoff').hidden=!on;$('camtext').textContent=on?'Open Tools, Webcam on your phone and press Start. Then choose "Wrap camera" in Zoom, Teams or your browser.':can?'Use your phone as a camera for this laptop over Wi-Fi. Windows asks for your permission once.':'This needs Windows 11.'};
+async function watch(){let n=0;for(;;){if(document.hidden){await new Promise(r=>document.addEventListener('visibilitychange',r,{once:true}));continue}
+  try{const r=await fetch('/camera',{method:'POST',headers:{'x-wrap-token':sessionStorage.t||''},body:String(n)});if(r.status!==200)throw 0;
+    n=+r.headers.get('x-n');const turn=+r.headers.get('x-turn'),b=await r.blob();if(!b.size)continue;const p=await createImageBitmap(b),c=$('cam'),on=turn%180?[p.height,p.width]:[p.width,p.height],g=c.getContext('2d');
+    if(c.width!==on[0]||c.height!==on[1])[c.width,c.height]=on;g.setTransform(1,0,0,1,c.width/2,c.height/2);g.rotate(turn*Math.PI/180);g.drawImage(p,-p.width/2,-p.height/2);p.close();$('eye').hidden=false}
+  catch{n=0;$('eye').hidden=true;await new Promise(r=>setTimeout(r,2000))}}}
+watch();
+$('camset').onclick=$('camyes').onclick=run(async()=>{$('camask').close();camera((await call('camera_setup')).on);say('The camera is ready. Start it on your phone')});
+$('camno').onclick=run(async()=>{$('camask').close();await call('setting',{k:'ui_cam_skip',v:'1'})});
 $('camoff').onclick=run(async()=>{camera((await call('camera_off')).on);say('The camera was removed')});
 $('fil').onchange=run(e=>call('setting',{k:'ui_files',v:$('fil').checked?'1':'0'}));
 function showShared(s){$('folders2').replaceChildren(...s.folders.map(f=>{const r=el('div','row');r.append(el('small','',f));if(s.extra.includes(f))r.append(btn('Remove',async()=>showShared(await call('files_remove',{path:f})),'act'));return r}))}
@@ -134,7 +146,7 @@ $('tin').onchange=run(async()=>{const f=$('tin').files[0];$('tin').value='';if(f
 $('tout').onclick=()=>{const a=el('a');a.href='data:application/json;charset=utf-8,'+encodeURIComponent(themeText);a.download='design.wrap';a.click()};
 $('tsend').onclick=run(async()=>{await call('theme_send',peer());say('Design sent')});
 $('net').onchange=$('days').onchange=run(usage);
-run(async()=>{const s=await call('setting',{k:'ui_clip_auto'});$('auto').checked=s.v!=='0';$('ctl').checked=(await call('setting',{k:'ui_control'})).v==='1';unlock((await call('unlock_info')).on);camera((await call('camera_info')).on);$('fil').checked=(await call('setting',{k:'ui_files'})).v==='1';showShared(await call('files_shared'));const{networks}=await call('networks');$('net').replaceChildren(...networks.map(n=>new Option(n,n)));await usage()})();
+run(async()=>{const s=await call('setting',{k:'ui_clip_auto'});$('auto').checked=s.v!=='0';$('ctl').checked=(await call('setting',{k:'ui_control'})).v==='1';unlock((await call('unlock_info')).on);const cam=await call('camera_info');camera(cam.on,cam.can);if(cam.can&&!cam.on&&(await call('setting',{k:'ui_cam_skip'})).v!=='1')$('camask').showModal();$('fil').checked=(await call('setting',{k:'ui_files'})).v==='1';showShared(await call('files_shared'));const{networks}=await call('networks');$('net').replaceChildren(...networks.map(n=>new Option(n,n)));await usage()})();
 tick();setInterval(tick,1000);document.onvisibilitychange=tick;
 </script>
 </html>

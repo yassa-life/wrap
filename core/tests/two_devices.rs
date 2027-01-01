@@ -96,19 +96,19 @@ fn shows_the_phones_camera_only_while_it_is_shared() {
     pair(&a, &b); pair(&x, &b);
     let id = |of: &Dev, name: &str| of.ok(json!({"cmd":"status"}))["peers"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["id"].as_str().unwrap().to_string();
     let (phone, laptop) = (id(&a, "Phone"), id(&b, "Laptop"));
-    let (see, cam) = (|d: &Dev| d.core.as_ref().unwrap().look(&phone), b.core.as_ref().unwrap());
-    assert!(see(&a).is_err() && !cam.wanted(), "off until the phone starts it");
+    let (see, cam) = (|d: &Dev| d.core.as_ref().unwrap().look(&phone, true), b.core.as_ref().unwrap());
+    assert!(see(&a).is_err() && cam.wanted() == 0, "off until the phone starts it");
     b.ok(json!({"cmd":"cam","on":true,"peer":laptop}));
-    assert!(!cam.wanted(), "nobody asked yet");
+    assert!(cam.wanted() == 0, "nobody asked yet");
     std::thread::scope(|s| {
         let got = s.spawn(|| see(&a));
-        wait("the laptop to ask", || cam.wanted());
+        wait("the laptop to ask", || cam.wanted() == 2);
         cam.show(json!({"turn":90}), vec![5; 200_000]);
         let (v, jpeg) = got.join().unwrap().unwrap();
         assert_eq!((v["turn"].as_u64(), v["n"].as_u64(), jpeg.len()), (Some(90), Some(1), 200_000));
     });
     assert_eq!(see(&a).unwrap().1.len(), 0, "no picture came, and it did not wait forever");
-    assert!(!cam.wanted(), "a request that ran out is forgotten");
+    assert!(cam.wanted() == 0, "a request that ran out is forgotten");
     assert!(see(&x).is_err(), "only the laptop that was chosen");
     b.ok(json!({"cmd":"cam","on":false,"peer":laptop}));
     assert!(see(&a).is_err());

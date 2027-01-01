@@ -36,10 +36,10 @@ pub extern "system" fn Java_app_wrap_link_Core_start(mut env: JNIEnv, _: JClass,
     give(&env, r.err().unwrap_or_default())
 }
 
-/// Whether the laptop waits for a camera picture right now.
+/// Whether the laptop waits for a camera picture right now, see `Core::wanted`.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_wrap_link_Core_wanted(_: JNIEnv, _: JClass) -> jni::sys::jboolean {
-    CORE.get().is_some_and(|c| catch_unwind(AssertUnwindSafe(|| c.wanted())).unwrap_or(false)) as jni::sys::jboolean
+pub extern "system" fn Java_app_wrap_link_Core_wanted(_: JNIEnv, _: JClass) -> jni::sys::jint {
+    CORE.get().map_or(0, |c| catch_unwind(AssertUnwindSafe(|| c.wanted())).unwrap_or(0))
 }
 /// One camera picture for the laptop: how far it has to be turned clockwise, then the JPEG.
 #[unsafe(no_mangle)]

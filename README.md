@@ -64,7 +64,7 @@ code — they just wire different hardware to it.
 | 📋 | **Clipboard sync** | Copy on one device, paste on the other. A Quick Settings tile sends the current clipboard in one tap; "secret" clips are flagged so they aren't kept. |
 | 🔓 | **Unlock the laptop** | Approve with a fingerprint on the phone to sign in to Windows — the password never leaves the laptop in the clear. |
 | 🖱️ | **Remote control** | Use the phone as a trackpad + keyboard, and view the laptop screen as a live JPEG stream that only redraws when it changes. |
-| 📷 | **Webcam** | The phone is a camera for the laptop: over Wi-Fi as "Wrap camera" (Windows 11, set up once on the laptop's page), or over the cable on a supported phone. |
+| 📷 | **Webcam** | The phone is a camera for the laptop: over Wi-Fi as "Wrap camera" (Windows 11, set up once when `Wrap.exe` asks or later on its page, which also shows it live), or over the cable on a supported phone. |
 | 🔔 | **Ring to find** | Ring either device at full volume and silence it from either side. |
 | 📡 | **Find the phone** | Locate it on small networks via the gateway, with an on-screen signal-strength finder. |
 | 📏 | **AR tape measure** | Measure short distances with the phone camera — using the laser next to the camera where the phone has one, and ARCore otherwise. |

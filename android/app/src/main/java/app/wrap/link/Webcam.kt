@@ -14,6 +14,7 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.OrientationEventListener
@@ -45,13 +46,30 @@ private const val H = 720
 /** How far a camera picture has to be turned clockwise to stand upright, while the phone itself is turned clockwise by [held]. */
 internal fun upright(sensor: Int, held: Int, front: Boolean): Int { val near = (held + 45) / 90 * 90; return ((sensor + if (front) -near else near) % 360 + 360) % 360 }
 
-/** The brightness of a picture, then red and blue in turns at half size, which is what Android's JPEG writer reads. */
-internal fun pack(w: Int, h: Int, y: ByteArray, yRow: Int, u: ByteArray, v: ByteArray, row: Int, step: Int): ByteArray {
-    val out = ByteArray(w * h * 3 / 2)
-    for (r in 0 until h) System.arraycopy(y, r * yRow, out, r * w, w)
-    var at = w * h
-    for (r in 0 until h / 2) { var p = r * row; for (c in 0 until w / 2) { out[at++] = v[p]; out[at++] = u[p]; p += step } }
+/** The brightness of a picture, then red and blue in turns at half size, which is what Android's JPEG writer reads. With [half] both sides are halved. */
+internal fun pack(w: Int, h: Int, y: ByteArray, yRow: Int, u: ByteArray, v: ByteArray, row: Int, step: Int, half: Boolean = false): ByteArray {
+    val k = if (half) 2 else 1; val ow = w / k; val oh = h / k
+    val out = ByteArray(ow * oh * 3 / 2); var at = 0
+    if (!half) for (r in 0 until h) System.arraycopy(y, r * yRow, out, r * w, w)
+    else for (r in 0 until oh) { var p = r * 2 * yRow; for (c in 0 until ow) { out[at++] = (((y[p].toInt() and 255) + (y[p + 1].toInt() and 255) + (y[p + yRow].toInt() and 255) + (y[p + yRow + 1].toInt() and 255)) / 4).toByte(); p += 2 } }
+    at = ow * oh
+    for (r in 0 until oh / 2) { var p = r * k * row; for (c in 0 until ow / 2) { out[at++] = v[p]; out[at++] = u[p]; p += step * k } }
     return out
+}
+
+internal enum class Quality(val label: String, val half: Boolean, val jpeg: Int) { LOW("Low", true, 65), MEDIUM("Medium", false, 50), HIGH("High", false, 80) }
+
+/** Picks the quality by itself. A camera picture that nobody was waiting for means the network or the laptop is still busy with earlier ones. */
+internal class Pace {
+    var now = Quality.MEDIUM; private set
+    private var seen = 0; private var missed = 0; private var calm = 0; private var patience = 3
+    fun next(taken: Boolean) {
+        seen++; if (!taken) missed++
+        if (seen < 30) return
+        if (missed > 9) { if (now != Quality.LOW) { now = Quality.entries[now.ordinal - 1]; patience = minOf(patience * 2, 48) }; calm = 0 } // waits longer before each new try, or it would jump up and down
+        else if (missed < 4 && ++calm >= patience && now != Quality.HIGH) { now = Quality.entries[now.ordinal + 1]; calm = 0 }
+        seen = 0; missed = 0
+    }
 }
 
 @Composable
@@ -60,7 +78,9 @@ fun WebcamScreen() {
     var ok by remember { mutableStateOf(c.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok = it }
     var state by remember { mutableStateOf<String?>(null) }; var on by remember { mutableStateOf(false) }; var front by remember { mutableStateOf(false) }
-    val eye = remember { Eye(c) { live, why -> on = live; state = why } }
+    var pick by remember { mutableStateOf<Quality?>(null) }; var auto by remember { mutableStateOf(Quality.MEDIUM) }
+    val eye = remember { Eye(c, { auto = it }) { live, why -> on = live; state = why } }
+    LaunchedEffect(Unit) { pick = Quality.entries.find { it.name == Core.ask("setting", "k" to "ui_cam").optString("v") }; eye.pick = pick }
     // shortcut: only runs while this page is open, because Android stops the camera of an app in the background unless it is a camera service. Add one if sharing has to go on behind other apps.
     DisposableEffect(Unit) {
         view.keepScreenOn = true; act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT // the picture turns with the phone, the page need not
@@ -74,6 +94,7 @@ fun WebcamScreen() {
             Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), Alignment.Center) { AndroidView({ eye.view }, Modifier.aspectRatio(H.toFloat() / W)) }
             Panel {
                 Note(state ?: if (on) "Your laptop can see this. Choose \"Wrap camera\" in Zoom, Teams or the browser." else "Nothing is shared yet.", Modifier.padding(bottom = 10.dp))
+                app.wrap.files.Choice(listOf(null) + Quality.entries, pick, { if (it == null) "Quality: auto" + (if (on) ", ${auto.label.lowercase()} now" else "") else "Quality: ${it.label.lowercase()}" }) { q -> pick = q; eye.pick = q; nav.act { Core.ask("setting", "k" to "ui_cam", "v" to (q?.name ?: "AUTO")) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Act(if (on) "Stop" else "Start", strong = true) { if (on) eye.stop() else eye.share() }
                     Act(if (front) "Back camera" else "Front camera") { front = !front; eye.open(front) }
@@ -85,13 +106,17 @@ fun WebcamScreen() {
 }
 
 /** Shows the camera, and hands pictures to the laptop when it asks for them. */
-private class Eye(private val c: Context, private val tell: (Boolean, String?) -> Unit) : TextureView.SurfaceTextureListener {
+private class Eye(private val c: Context, private val paced: (Quality) -> Unit, private val tell: (Boolean, String?) -> Unit) : TextureView.SurfaceTextureListener {
     val view = TextureView(c).also { it.surfaceTextureListener = this }
     private val cameras = c.getSystemService(CameraManager::class.java)
     private val work = CoroutineScope(Dispatchers.IO.limitedParallelism(1)) // start and stop reach the laptop in order
     @Volatile private var sharing = false
     @Volatile private var held = 0
     @Volatile private var asked = 0L
+    /** The quality the owner chose, or null to follow the network. */
+    @Volatile var pick: Quality? = null
+    private var pace = Pace(); private var watched = 0L // camera thread only
+    private val awake = c.getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "wrap:webcam").apply { setReferenceCounted(false) } // otherwise the phone answers in bursts to save power
     private var want: Boolean? = null // front, or null while closed
     private var round = 0
     private var thread: HandlerThread? = null; private var camera: CameraDevice? = null; private var reader: ImageReader? = null; private var preview: Surface? = null
@@ -102,10 +127,10 @@ private class Eye(private val c: Context, private val tell: (Boolean, String?) -
     fun share() {
         say(false, "Starting on the laptop")
         work.launch {
-            runCatching { Core.go("cam", "on" to true) }.onSuccess { asked = System.nanoTime(); sharing = true; say(true) }.onFailure { say(false, it.message) }
+            runCatching { Core.go("cam", "on" to true) }.onSuccess { asked = System.nanoTime(); pace = Pace(); sharing = true; awake.acquire(); say(true) }.onFailure { say(false, it.message) }
         }
     }
-    fun stop(why: String? = null) { work.launch { if (sharing) { sharing = false; runCatching { Core.go("cam", "on" to false) } }; say(false, why) } }
+    fun stop(why: String? = null) { work.launch { if (sharing) { sharing = false; awake.release(); runCatching { Core.go("cam", "on" to false) } }; say(false, why) } }
 
     fun open(front: Boolean) { shut(); want = front; turning.enable(); if (view.isAvailable) begin(front) }
     fun close() { want = null; turning.disable(); stop(); shut() }
@@ -152,11 +177,14 @@ private class Eye(private val c: Context, private val tell: (Boolean, String?) -
     private fun give(p: Image, turn: Int) {
         if (!sharing) return
         // The laptop asks at least once a second, also when no program is watching.
-        if (!Core.wanted()) { if (System.nanoTime() - asked > 15_000_000_000) stop("The laptop stopped asking for pictures."); return }
-        asked = System.nanoTime()
+        val now = System.nanoTime(); val want = Core.wanted()
+        if (want == 2) watched = now
+        if (now - watched < 1_000_000_000) { val was = pace.now; pace.next(want > 0); if (pace.now != was) pace.now.let { view.post { paced(it) } } }
+        if (want == 0) { if (now - asked > 15_000_000_000) stop("The laptop stopped asking for pictures."); return }
+        asked = now; val q = pick ?: pace.now; val k = if (q.half) 2 else 1
         val (y, u, v) = p.planes.map { a -> ByteArray(a.buffer.remaining()).also { a.buffer.get(it) } }
-        val all = pack(p.width, p.height, y, p.planes[0].rowStride, u, v, p.planes[1].rowStride, p.planes[1].pixelStride)
-        val jpeg = ByteArrayOutputStream(200_000).also { YuvImage(all, ImageFormat.NV21, p.width, p.height, null).compressToJpeg(Rect(0, 0, p.width, p.height), 75, it) }
+        val all = pack(p.width, p.height, y, p.planes[0].rowStride, u, v, p.planes[1].rowStride, p.planes[1].pixelStride, q.half)
+        val jpeg = ByteArrayOutputStream(200_000).also { YuvImage(all, ImageFormat.NV21, p.width / k, p.height / k, null).compressToJpeg(Rect(0, 0, p.width / k, p.height / k), q.jpeg, it) }
         Core.show(turn, jpeg.toByteArray())
     }
 }

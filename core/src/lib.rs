@@ -74,7 +74,7 @@ pub struct Inner {
     /// Whether sending is limited to nearby networks right now.
     held: AtomicBool,
     /// The phone's camera while it is shared: with whom, pictures so far, and who waits for the next one.
-    cam: Mutex<Option<(String, u64, VecDeque<oneshot::Sender<(Value, Vec<u8>)>>)>>,
+    cam: Mutex<Option<(String, u64, VecDeque<(oneshot::Sender<(Value, Vec<u8>)>, bool)>)>>,
 }
 
 pub struct Core {
@@ -261,7 +261,7 @@ fn serve(i: Arc<Inner>, c: Connection) {
                     }
                     let _ = write_msg(&mut s, &json!({"mbps": n as f64 * 8e-6 / start.elapsed().as_secs_f64()})).await;
                 } else if t == "cam" {
-                    let (v, jpeg) = if i.blocked(&peer, &c) { (json!({"err":"this would use mobile data"}), vec![]) } else { next_picture(&i, &peer).await };
+                    let (v, jpeg) = if i.blocked(&peer, &c) { (json!({"err":"this would use mobile data"}), vec![]) } else { next_picture(&i, &peer, m["live"] == true).await };
                     if write_msg(&mut s, &v).await.is_ok() {
                         let _ = s.write_all(&jpeg).await;
                     }
@@ -296,10 +296,10 @@ fn serve(i: Arc<Inner>, c: Connection) {
 }
 
 /// A picture is only made once somebody waits for it, so a slow network shows fewer pictures instead of old ones.
-async fn next_picture(i: &Inner, peer: &str) -> (Value, Vec<u8>) {
+async fn next_picture(i: &Inner, peer: &str, live: bool) -> (Value, Vec<u8>) {
     let off = || (json!({"err":"the phone's camera is off"}), vec![]);
     let (tx, rx) = oneshot::channel();
-    match i.cam.lock().unwrap().as_mut() { Some((p, _, wait)) if p == peer && wait.len() < 8 => wait.push_back(tx), _ => return off() }
+    match i.cam.lock().unwrap().as_mut() { Some((p, _, wait)) if p == peer && wait.len() < 8 => wait.push_back((tx, live)), _ => return off() }
     match tokio::time::timeout(Duration::from_secs(1), rx).await { Ok(Ok(p)) => p, Ok(Err(_)) => off(), Err(_) => (json!({"n": 0}), vec![]) }
 }
 
@@ -593,9 +593,9 @@ impl Core {
         self.block(picture(&c, json!({"t":"hand","op":"files_thumb","path":m["thumb"],"px":m["px"]})))
     }
     /// The other device's screen. `seen` is the `hash` of the last picture, so an unchanged screen costs almost nothing.
-    /// Whether the other device waits for a picture of this phone's camera.
-    pub fn wanted(&self) -> bool {
-        self.i.cam.lock().unwrap().as_mut().is_some_and(|c| { c.2.retain(|s| !s.is_closed()); !c.2.is_empty() })
+    /// Whether the other device waits for a picture of this phone's camera: 0 no, 1 only to stay in touch, 2 because somebody is watching.
+    pub fn wanted(&self) -> i32 {
+        self.i.cam.lock().unwrap().as_mut().map_or(0, |c| { c.2.retain(|s| !s.0.is_closed()); c.2.front().map_or(0, |s| 1 + s.1 as i32) })
     }
     /// Hands one picture of this phone's camera to whoever waits longest.
     pub fn show(&self, mut v: Value, jpeg: Vec<u8>) {
@@ -604,13 +604,13 @@ impl Core {
         *n += 1;
         v["n"] = json!(*n);
         let mut p = (v, jpeg);
-        while let Some(s) = wait.pop_front() { match s.send(p) { Ok(()) => return, Err(back) => p = back } }
+        while let Some(s) = wait.pop_front() { match s.0.send(p) { Ok(()) => return, Err(back) => p = back } }
     }
     /// The next picture from that phone's camera. Waits up to a second for one.
-    pub fn look(&self, peer: &str) -> Result<(Value, Vec<u8>), String> {
+    pub fn look(&self, peer: &str, live: bool) -> Result<(Value, Vec<u8>), String> {
         let c = self.i.conn(peer).ok_or("that device is offline")?;
         if self.i.blocked(peer, &c) { return Err("this would use mobile data".into()); }
-        self.block(picture(&c, json!({"t":"cam"})))
+        self.block(picture(&c, json!({"t":"cam","live":live})))
     }
 
     pub fn screen(&self, m: &Value) -> Result<(Value, Vec<u8>), String> {
