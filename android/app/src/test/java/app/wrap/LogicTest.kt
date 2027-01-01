@@ -91,6 +91,12 @@ class LogicTest {
         assertEquals(0 to "o", typing("hell", "hello")); assertEquals(2 to "he", typing("say teh", "say the")); assertEquals(5 to "", typing("hello", ""))
         assertEquals("an emoji is one backspace", 1 to "", typing("a😀", "a")); assertEquals("never half an emoji", 1 to "😁", typing("😀", "😁"))
     }
+    @Test fun sortsBothWaysWithFoldersFirst() {
+        class F(val n: String, val dir: Boolean, val t: Long, val s: Long, val m: Long)
+        val all = listOf(F("b", false, 3, 10, 1), F("A", false, 1, 30, 3), F("c", false, 2, 10, 2), F("zip", true, 0, 0, 0), F("Art", true, 9, 0, 9))
+        fun by(o: app.wrap.files.Order) = o.sort(all, F::dir, F::n, F::t, F::s, F::m).joinToString(" ") { it.n }
+        assertEquals(listOf("Art zip A b c", "zip Art c b A", "Art zip b c A", "zip Art A c b", "Art zip A b c", "Art zip b c A", "Art zip A c b", "zip Art b c A"), app.wrap.files.Order.entries.map(::by))
+    }
     @Test fun joinsWaitingMovesButKeepsTheirOrder() {
         val l = merge(listOf(Move("move", 1f, 2f), Move("move", 3f, -1f), Move("click", s = "l"), Move("move", 1f), Move("click", s = "l"), Move("click", s = "l")))
         assertEquals(listOf(Move("move", 4f, 1f), Move("click", s = "l"), Move("move", 1f), Move("click", s = "l"), Move("click", s = "l")), l)

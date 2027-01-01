@@ -22,7 +22,18 @@ import java.nio.file.attribute.BasicFileAttributes
 enum class Kind(val label: String) { PHOTO("Photos"), VIDEO("Videos"), SOUND("Audio"), DOC("Documents"), APP("App installers"), ZIP("Archives"), OTHER("Other files"), FOLDER("Folders") }
 enum class Age(val label: String, val days: Int) { ANY("Any date", 0), DAY1("Last 24 hours", 1), WEEK("Last 7 days", 7), MONTH("Last 30 days", 30), YEAR("Last year", 365) }
 enum class Least(val label: String, val bytes: Long) { ANY("Any size", 0), M1("Over 1 MB", 1_000_000), M10("Over 10 MB", 10_000_000), M100("Over 100 MB", 100_000_000), G1("Over 1 GB", 1_000_000_000) }
-enum class Order(val label: String, val sql: String) { NAME("Name A to Z", "name COLLATE NOCASE"), NEW("Newest first", "MAX(time,added) DESC"), LARGE("Largest first", "size DESC") }
+enum class Order(val label: String, val sql: String) {
+    NAME("Name A to Z", "name COLLATE NOCASE"), NAME_Z("Name Z to A", "name COLLATE NOCASE DESC"), NEW("Newest first", "MAX(time,added) DESC"), OLD("Oldest first", "MAX(time,added)"),
+    LARGE("Largest first", "size DESC"), SMALL("Smallest first", "kind='FOLDER',size"), MADE_NEW("Created, newest first", "time DESC"), MADE_OLD("Created, oldest first", "time");
+    /** Android does not keep when a file was created, so only the laptop's files can be sorted by it. */
+    companion object { val PHONE = entries - setOf(MADE_NEW, MADE_OLD) }
+    /** Folders always come first. Equal ones go by name. */
+    fun <T> sort(all: List<T>, dir: (T) -> Boolean, name: (T) -> String, time: (T) -> Long, size: (T) -> Long, made: (T) -> Long = time): List<T> {
+        val az = compareBy<T> { name(it).lowercase() }
+        val by = when (this) { NAME -> az; NAME_Z -> az.reversed(); NEW -> compareByDescending(time); OLD -> compareBy(time); LARGE -> compareByDescending(size); SMALL -> compareBy(size); MADE_NEW -> compareByDescending(made); MADE_OLD -> compareBy(made) }
+        return all.sortedWith(compareBy<T> { !dir(it) }.then(by).then(az))
+    }
+}
 data class Find(val text: String = "", val kind: Kind? = null, val age: Age = Age.ANY, val least: Least = Least.ANY) { val on get() = text.isNotBlank() || kind != null || age != Age.ANY || least != Least.ANY }
 
 private val DOCS = setOf("pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub")

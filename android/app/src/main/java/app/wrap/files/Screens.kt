@@ -91,7 +91,7 @@ private fun PhoneFiles() {
         if (find.text.isNotBlank()) delay(200)
         value = withContext(Dispatchers.IO) {
             if (find.on) index.find(dir, find, order, hidden)
-            else dir.listFiles().orEmpty().filter { hidden || !it.name.startsWith(".") }.map { Hit(it, it.isDirectory, it.length(), it.lastModified()) }.sortedWith(compareBy<Hit> { !it.dir }.then(when (order) { Order.NAME -> compareBy { it.file.name.lowercase() }; Order.NEW -> compareByDescending { it.time }; Order.LARGE -> compareByDescending { it.size } })).let { Hits(it, it.size, 0) }
+            else dir.listFiles().orEmpty().filter { hidden || !it.name.startsWith(".") }.map { Hit(it, it.isDirectory, it.length(), it.lastModified()) }.let { order.sort(it, Hit::dir, { h -> h.file.name }, Hit::time, Hit::size) }.let { Hits(it, it.size, 0) }
         }
     }
     val list = hits.rows
@@ -113,7 +113,7 @@ private fun PhoneFiles() {
             Choice(listOf(null) + Kind.entries, find.kind, { it?.label ?: "Any type" }) { find = find.copy(kind = it) }
             Choice(Age.entries, find.age, { it.label }) { find = find.copy(age = it) }
             Choice(Least.entries, find.least, { it.label }) { find = find.copy(least = it) }
-            Choice(Order.entries, order, { it.label }) { order = it }
+            Choice(Order.PHONE, order, { it.label }) { order = it }
         }
         if (find.on) Note((if (hits.count == 1) "1 item" else "%,d items".format(hits.count)) + ", " + size(hits.bytes) + (if (hits.count > FileIndex.SHOWN) ". Showing the first %,d".format(FileIndex.SHOWN) else "") + (if (busy) ". Updating the index" else ""), Modifier.padding(bottom = 8.dp))
         if (picked.isNotEmpty()) FlowRow(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {

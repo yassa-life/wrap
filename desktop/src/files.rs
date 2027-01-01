@@ -82,8 +82,8 @@ fn list(path: &str, from: usize, roots: &[PathBuf]) -> Answer {
         let name = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
         bytes += 2 * p.as_os_str().len() + name.len() + 100;
         if bytes > 200_000 && !out.is_empty() { break; }
-        let time = d.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_millis() as u64);
-        out.push(json!({"name": name, "path": p, "dir": d.is_dir(), "size": if d.is_dir() { 0 } else { d.len() }, "time": time, "online": d.file_attributes() & ONLINE != 0}));
+        let ms = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |t| t.as_millis() as u64);
+        out.push(json!({"name": name, "path": p, "dir": d.is_dir(), "size": if d.is_dir() { 0 } else { d.len() }, "time": ms(d.modified()), "made": ms(d.created()), "online": d.file_attributes() & ONLINE != 0}));
     }
     let next = from + out.len();
     Ok((json!({"items": out, "more": (next < all).then_some(next)}), vec![]))

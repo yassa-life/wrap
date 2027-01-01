@@ -95,7 +95,7 @@ fun LaptopFiles() {
         busy = false
     }
     val shown = viewSetting(); val grid by shown; var order by remember { mutableStateOf(Order.NAME) }; var find by remember(at) { mutableStateOf("") }
-    val list = remember(rows, order, find) { rows.filter { it.getString("name").contains(find.trim(), true) }.sortedWith(compareBy<JSONObject> { !it.getBoolean("dir") }.then(when (order) { Order.NAME -> compareBy { it.getString("name").lowercase() }; Order.NEW -> compareByDescending { it.getLong("time") }; Order.LARGE -> compareByDescending { it.getLong("size") } })) }
+    val list = remember(rows, order, find) { order.sort(rows.filter { it.getString("name").contains(find.trim(), true) }, { it.getBoolean("dir") }, { it.getString("name") }, { it.getLong("time") }, { it.getLong("size") }, { it.optLong("made") }) }
     val get = { paths: List<String> -> nav.act { want = paths to Core.ask("files_get", "peer" to peer, "paths" to paths, "count" to true) } }
     want?.let { (paths, sum) ->
         val n = sum.getInt("files"); val bytes = sum.getLong("bytes"); val free = remember(want) { Environment.getExternalStorageDirectory().usableSpace }; val fits = bytes + 100_000_000 < free // some room must be left, or the phone slows down
