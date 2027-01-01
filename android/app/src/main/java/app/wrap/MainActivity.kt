@@ -109,7 +109,8 @@ class MainActivity : ComponentActivity() {
         BackHandler(stack.size > 1) { nav.back() }
         val at = stack.last()
         CompositionLocalProvider(LocalNav provides nav) {
-            Scaffold(containerColor = look.background, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
+            Scaffold(containerColor = if (at == "screen") androidx.compose.ui.graphics.Color.Black else look.background, // no pale strip beside the camera hole
+                snackbarHost = { SnackbarHost(snack) }, bottomBar = {
                 if (at != "screen") NavigationBar(containerColor = look.surface) {
                     val top = stack.last { s -> tabs.any { it.first == s } }
                     tabs.forEach { (id, label) -> NavigationBarItem(id == top, { nav.go(id) }, { Icon(icon(id), null) }, label = { Text(label, fontSize = 12.sp) }) }
