@@ -204,9 +204,17 @@ fn serve(i: Arc<Inner>, c: Connection) {
                     let _ = write_msg(&mut s, &json!({"mbps": n as f64 * 8e-6 / start.elapsed().as_secs_f64()})).await;
                 } else if t == "hand" {
                     // The switch is checked for every message, so turning it off stops control at once. Unlocking has its own key instead.
-                    let on = m["op"].as_str().is_some_and(|o| o.starts_with("unlock")) || i.db.setting("ui_control").ok().flatten().as_deref() == Some("1");
-                    let done = if on {
-                        tokio::task::spawn_blocking(move || i.hand.get().ok_or("this device cannot be controlled".to_string())?(m["op"].as_str().unwrap_or(""), &m)).await.unwrap_or_else(|_| Err("that did not work".into()))
+                    let op = m["op"].as_str().unwrap_or("").to_string(); let files = op.starts_with("files_");
+                    let on = op.starts_with("unlock") || i.db.setting(if files { "ui_files" } else { "ui_control" }).ok().flatten().as_deref() == Some("1");
+                    let done: Result<(Value, Vec<u8>), String> = if on {
+                        tokio::task::spawn_blocking(move || {
+                            let (v, jpeg) = i.hand.get().ok_or("this device cannot be controlled".to_string())?(&op, &m)?;
+                            if op != "files_get" { return Ok((v, jpeg)); }
+                            let l = listed(&v["paths"])?;
+                            // First only the size, so the owner can decide. Queued here, where it is certain which phone asked.
+                            if m["count"] == true { Ok((json!({"files": l.len(), "bytes": l.iter().map(|f| f.2).sum::<u64>()}), vec![])) } else { Ok((queue_up(&i, &peer, &l, false)?, vec![])) }
+                        }).await.unwrap_or_else(|_| Err("that did not work".into()))
+                    } else if files { Err("Files are not shared. Turn on \"Let my phone see files on this laptop\" on the laptop's Wrap page.".into())
                     } else { Err("Control is off. Turn on \"Let my phone control this laptop\" on the laptop's Wrap page.".into()) };
                     let (v, jpeg) = done.unwrap_or_else(|e| (json!({"err": e}), vec![]));
                     if write_msg(&mut s, &v).await.is_ok() {
@@ -484,6 +492,12 @@ impl Core {
     pub fn on_hand(&self, f: Box<Hand>) {
         let _ = self.i.hand.set(f);
     }
+    /// A small picture of one of the other device's files, empty if it has none.
+    pub fn thumb(&self, m: &Value) -> Result<(Value, Vec<u8>), String> {
+        let (p, c) = self.live(m)?;
+        if self.i.blocked(&p, &c) { return Ok((json!({}), vec![])); }
+        self.block(picture(&c, json!({"t":"hand","op":"files_thumb","path":m["thumb"],"px":m["px"]})))
+    }
     /// The other device's screen. `seen` is the `hash` of the last picture, so an unchanged screen costs almost nothing.
     pub fn screen(&self, m: &Value) -> Result<(Value, Vec<u8>), String> {
         let (p, c) = self.live(m)?;
@@ -613,6 +627,8 @@ impl Core {
                 self.block(ask(&c, json!({"t":"ping"}), short))?;
                 Ok(json!({"ms": t.elapsed().as_secs_f64() * 1000.0}))
             }
+            // A folder with very many files takes a while to add up.
+            "files_list" | "files_get" => self.block(ask(&self.live(m)?.1, json!({"t":"hand","op":m["cmd"],"path":m["path"],"from":m["from"],"paths":m["paths"],"count":m["count"]}), Duration::from_secs(30))),
             "input" => self.block(ask(&self.live(m)?.1, json!({"t":"hand","op":"input","ev":m["ev"]}), short)),
             "unlock" | "unlock_key" => self.block(ask(&self.live(m)?.1, json!({"t":"hand","op":m["cmd"],"key":m["key"]}), short)),
             "speed" => {

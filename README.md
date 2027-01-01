@@ -59,9 +59,12 @@ code — they just wire different hardware to it.
 | | Feature | What it does |
 |---|---|---|
 | 📁 | **Send files both ways** | Share straight from the Android share sheet ("Send to laptop"), or push files/folders from the laptop. Transfers are chunked, checksummed, queued and **resumable**. |
+| 🗂️ | **Laptop files on the phone** | Browse the laptop's shared folders with previews, and download files or whole folders. Read-only, off by default, and it asks for your fingerprint. |
+| 🖼️ | **Photo backup folder** | Move photos to `Pictures/Laptop backup` and they are copied to the laptop by themselves, then moved to `Copied` once the checksum is confirmed. |
 | 📋 | **Clipboard sync** | Copy on one device, paste on the other. A Quick Settings tile sends the current clipboard in one tap; "secret" clips are flagged so they aren't kept. |
 | 🔓 | **Unlock the laptop** | Approve with a fingerprint on the phone to sign in to Windows — the password never leaves the laptop in the clear. |
 | 🖱️ | **Remote control** | Use the phone as a trackpad + keyboard, and view the laptop screen as a live JPEG stream that only redraws when it changes. |
+| 📷 | **Webcam** | One button turns a supported phone into a USB webcam (directly with Shizuku, otherwise it opens the USB page). |
 | 🔔 | **Ring to find** | Ring either device at full volume and silence it from either side. |
 | 📡 | **Find the phone** | Locate it on small networks via the gateway, with an on-screen signal-strength finder. |
 | 📏 | **AR tape measure** | Measure short distances with the phone camera — using the laser next to the camera where the phone has one, and ARCore otherwise. |
@@ -167,6 +170,15 @@ flipping it off stops control instantly. Screen frames are JPEGs, and the phone
 sends the hash of the last frame it saw (`seen`) so an unchanged screen costs
 almost nothing to poll.
 
+### Laptop files
+
+Browsing uses the same `hand` messages with its own switch, **"Let my phone see
+files on this laptop"** (`ui_files`). Only the folders you allow are reachable
+(`desktop/src/files.rs`): every path is resolved first and must really be inside
+one of them, so `..`, junctions and network paths are refused, and a folder that
+holds `AppData` or Wrap's own keys cannot be shared. A download is an ordinary
+transfer, queued by the laptop for the phone that asked.
+
 ### Unlocking Windows from your phone
 
 This is the most involved piece (`desktop/src/unlock.rs` + the `unlock/` crate).
@@ -188,8 +200,8 @@ both devices (`core/src/wrap.rs`). It controls the theme (mode, accent,
 background/surface/text colours, corner radius, spacing, font scale, line vs solid
 icons) and which **cards** (`link`, `data`, `battery`, `memory`, `storage`,
 `sensors`) and **action buttons** (`lock`, `unlock`, `touchpad`, `screen`, `ring`,
-`send_files`, `clipboard`, `ping`, `usb`, `tether`, `cleaner`, `safety`,
-`network`, `distance`) show up. It's strictly validated and versioned, so you can
+`send_files`, `clipboard`, `ping`, `usb`, `webcam`, `tether`, `cleaner`,
+`safety`, `network`, `distance`) show up. It's strictly validated and versioned, so you can
 redesign your dashboard and beam it to the other device with one tap.
 
 ## Phone-only extras
@@ -286,6 +298,8 @@ The APK is written to
   a single-use token.
 - Remote control is gated behind an explicit, instantly-revocable switch;
   unlocking is gated behind a phone-held key and your fingerprint.
+- Laptop files are read-only for the phone, limited to folders you choose, and off
+  until you turn them on.
 - Private keys, keystores and build output are kept out of this repository by
   `.gitignore` — **bring your own signing key** to publish.
 - The published APK is debug-signed and intended for personal/sideload use.

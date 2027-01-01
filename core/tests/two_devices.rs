@@ -90,6 +90,30 @@ fn only_controls_a_laptop_that_allows_it() {
 }
 
 #[test]
+fn shows_files_only_when_allowed_and_sends_them_back() {
+    let (a, b, c) = (Dev::new("Laptop"), Dev::new("Phone"), Dev::new("Other phone"));
+    let doc = a.dir.join("Docs"); put(&doc.join("x/a.txt"), b"hello"); put(&doc.join("b.txt"), b"hi");
+    let d = doc.clone();
+    a.core.as_ref().unwrap().on_hand(Box::new(move |op, _| Ok(match op { "files_get" => (json!({"paths":[d]}), vec![]), "files_thumb" => (json!({}), vec![9; 10]), _ => (json!({"items":[]}), vec![]) })));
+    pair(&a, &b); pair(&a, &c);
+    a.ok(json!({"cmd":"setting","k":"ui_control","v":"1"}));
+    let get = json!({"cmd":"files_get","paths":["Docs"]});
+    assert!(b.call(get.clone())["err"].as_str().unwrap().contains("Files are not shared"), "control does not open the files");
+    assert!(b.core.as_ref().unwrap().thumb(&json!({"thumb":"x"})).is_err());
+    a.ok(json!({"cmd":"setting","k":"ui_files","v":"1"}));
+    b.ok(json!({"cmd":"files_list","path":""}));
+    assert_eq!(b.core.as_ref().unwrap().thumb(&json!({"thumb":"x"})).unwrap().1.len(), 10);
+    let mut count = get.clone(); count["count"] = json!(true);
+    assert_eq!(b.ok(count), json!({"files":2,"bytes":7}));
+    assert_eq!(a.ok(json!({"cmd":"jobs"}))["jobs"], json!([]), "counting sends nothing");
+    b.ok(get);
+    wait("downloaded", || b.ok(json!({"cmd":"status"}))["counts"]["done"] == 2);
+    assert_eq!(fs::read(b.dir.join("in/Docs/x/a.txt")).unwrap(), b"hello");
+    assert!(doc.join("b.txt").exists(), "a download never removes the original");
+    assert_eq!(c.ok(json!({"cmd":"jobs"}))["jobs"], json!([]), "only the phone that asked gets them");
+}
+
+#[test]
 fn pairs_moves_a_folder_and_shares_clipboard() {
     let (a, b) = (Dev::new("Laptop"), Dev::new("Phone"));
     assert!(b.call(json!({"cmd":"send","paths":["x"]}))["err"].is_string(), "nothing is sent before pairing");

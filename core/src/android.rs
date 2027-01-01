@@ -40,7 +40,7 @@ pub extern "system" fn Java_app_wrap_link_Core_start(mut env: JNIEnv, _: JClass,
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_wrap_link_Core_screen(mut env: JNIEnv, _: JClass, msg: JString) -> jni::sys::jbyteArray {
     let r = match (CORE.get(), text(&mut env, &msg)) {
-        (Some(c), Ok(m)) => catch_unwind(AssertUnwindSafe(|| c.screen(&serde_json::from_str(&m).unwrap_or_default()))).unwrap_or_else(|_| Err("internal error".into())),
+        (Some(c), Ok(m)) => catch_unwind(AssertUnwindSafe(|| { let m: serde_json::Value = serde_json::from_str(&m).unwrap_or_default(); if m["thumb"].is_string() { c.thumb(&m) } else { c.screen(&m) } })).unwrap_or_else(|_| Err("internal error".into())),
         _ => Err("not started".into()),
     };
     let (v, jpeg) = r.unwrap_or_else(|e| (serde_json::json!({"err": e}), vec![]));

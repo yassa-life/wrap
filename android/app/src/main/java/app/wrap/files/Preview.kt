@@ -50,8 +50,8 @@ internal val VIDEOS = setOf("mp4", "mkv", "webm", "3gp", "mov", "m4v")
 internal val SOUNDS = setOf("mp3", "m4a", "flac", "ogg", "opus", "wav", "aac")
 fun isPhoto(f: File) = f.extension.lowercase() in PHOTOS
 
-private val made = object : LruCache<String, ImageBitmap>(32_000) { override fun sizeOf(k: String, v: ImageBitmap) = v.width * v.height / 256 } // KB
-private val slots = Semaphore(3) // enough to keep up with scrolling without filling memory
+internal val made = object : LruCache<String, ImageBitmap>(32_000) { override fun sizeOf(k: String, v: ImageBitmap) = v.width * v.height / 256 } // KB
+internal val slots = Semaphore(3) // enough to keep up with scrolling without filling memory
 
 private suspend fun makeThumb(c: Context, f: File, px: Int): ImageBitmap? = withContext(Dispatchers.IO) { slots.withPermit { runCatching {
     val s = Size(px, px); val e = f.extension.lowercase()

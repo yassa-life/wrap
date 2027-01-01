@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Wrap for Windows: tray icon plus a page on 127.0.0.1 that only this user's browser can use.
+mod files;
 mod hand;
 mod unlock;
 mod usage;
@@ -17,6 +18,8 @@ struct App {
     token: String,
     last_clip: Mutex<String>,
     notice: Mutex<Value>,
+    /// Folders the owner added for the phone, as the JSON list that is also saved.
+    shared: Arc<Mutex<String>>,
 }
 
 fn core(a: &App, v: Value) -> Value {
@@ -38,6 +41,18 @@ fn at_sign_in(set: Option<bool>) -> bool {
         _ => {}
     }
     reg(&["query", key, "/v", "Wrap"])
+}
+
+fn shared(a: &App) -> Value {
+    let extra = a.shared.lock().unwrap().clone();
+    json!({"folders": files::roots(&extra), "extra": files::extra_list(&extra)})
+}
+fn share(a: &App, l: &[PathBuf]) -> Value {
+    let text = json!(l).to_string();
+    let r = core(a, json!({"cmd":"setting","k":"ui_files_extra","v":text}));
+    if !r["err"].is_null() { return r; }
+    *a.shared.lock().unwrap() = text;
+    shared(a)
 }
 
 /// Laptop-only commands; everything else goes to the shared engine.
@@ -68,6 +83,16 @@ fn run(a: &App, m: Value) -> Value {
         "unlock_info" => json!({"on": unlock::is_on()}),
         "unlock_setup" => unlock::set_up().map_or_else(|e| json!({"err": e}), |_| json!({"on": true})),
         "unlock_off" => unlock::turn_off().map_or_else(|e| json!({"err": e}), |_| json!({"on": false})),
+        "files_shared" => shared(a),
+        "files_add" => {
+            let mut l = files::extra_list(&a.shared.lock().unwrap());
+            for p in rfd::FileDialog::new().set_title("Choose folders your phone may see").pick_folders().unwrap_or_default() {
+                if let Some(why) = files::refuse(&p) { return json!({"err": why}); }
+                if !l.contains(&p) { l.push(p); }
+            }
+            share(a, &l)
+        }
+        "files_remove" => { let mut l = files::extra_list(&a.shared.lock().unwrap()); l.retain(|p| p.to_str() != m["path"].as_str()); share(a, &l) }
         "notice" => std::mem::take(&mut *a.notice.lock().unwrap()),
         "next_event" => json!({"err":"not available here"}), // the program itself reads events
         _ => core(a, m),
@@ -180,6 +205,7 @@ fn main() {
     };
     let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Laptop".into());
     let _ = unlock::FILE.set(data.join("unlock.bin"));
+    let _ = files::DATA.set(data.clone());
     let started = Core::start(Options { data_dir: data, downloads: home.join("Downloads").join("Wrap"), name, internet: true });
     let core = match started {
         Ok(c) => c,
@@ -188,10 +214,12 @@ fn main() {
             return;
         }
     };
-    core.on_hand(Box::new(|op, m| if op.starts_with("unlock") { unlock::act(op, m) } else { hand::act(op, m) }));
+    let saved: Value = serde_json::from_str(&core.call(r#"{"cmd":"setting","k":"ui_files_extra"}"#)).unwrap_or_default();
+    let shared = Arc::new(Mutex::new(saved["v"].as_str().unwrap_or("").to_string())); let now = shared.clone();
+    core.on_hand(Box::new(move |op, m| if op.starts_with("unlock") { unlock::act(op, m) } else if op.starts_with("files_") { let l = now.lock().unwrap().clone(); files::act(op, m, &files::roots(&l)) } else { hand::act(op, m) }));
     let token = random_hex(24);
     let _ = std::fs::write(&token_file, &token);
-    let app = Arc::new(App { core, token: token.clone(), last_clip: Default::default(), notice: Default::default() });
+    let app = Arc::new(App { core, token: token.clone(), last_clip: Default::default(), notice: Default::default(), shared });
     let (a, b) = (app.clone(), app.clone());
     std::thread::spawn(move || watch_events(a));
     std::thread::spawn(move || watch_clipboard(b));

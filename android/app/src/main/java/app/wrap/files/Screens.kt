@@ -50,9 +50,18 @@ private fun openFile(c: Context, f: File) {
 }
 internal fun freeName(dir: File, name: String): File { val f = File(dir, name); var n = 1; var t = f; while (t.exists()) t = File(dir, "${f.nameWithoutExtension} (${n++})" + if (f.extension.isEmpty()) "" else ".${f.extension}"); return t }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesScreen() {
+    var side by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.padding(start = look.gap, end = look.gap, top = look.gap)) { Tabs(listOf("Phone", "Laptop"), side) { side = it } }
+        if (side == 0) PhoneFiles() else LaptopFiles()
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PhoneFiles() {
     val c = LocalContext.current; val nav = LocalNav.current
     val ok = live(0, allFiles()) { allFiles() }.value
     if (!ok) return Page("Files") { NeedAccess("To browse, clean and send folders, Wrap needs \"All files access\". It is used only for what you choose here.", "Allow file access") { askAllFiles(c) } }
