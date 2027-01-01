@@ -132,6 +132,7 @@ private fun HomeCard(card: String, m: Modifier) {
             val p = s?.getJSONArray("peers")?.objects().orEmpty()
             Panel(m, { nav.go("link") }) {
                 if (p.isEmpty()) Line("No laptop linked", "", "Tap to link one") else p.forEach { Line(it.getString("name"), if (it.getBoolean("online")) "${it.getInt("rtt")} ms" else "", routeText(it)) }
+                if (p.isNotEmpty()) s?.let { app.wrap.link.ModeSwitch(it.getString("mode")) }
             }
         }
         "data" -> {

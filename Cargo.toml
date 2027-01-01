@@ -1,6 +1,11 @@
 [workspace]
 members = ["core", "desktop", "unlock"]
 resolver = "3"
+exclude = ["vendor"]
+
+# iroh 1.7.0 with two changes, marked "Wrap:" in its src: fewer network checks, and a list of networks it may send to. Drop it once iroh can do both.
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }
 
 [profile.release]
 lto = "thin"

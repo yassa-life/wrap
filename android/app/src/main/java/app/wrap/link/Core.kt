@@ -1,6 +1,8 @@
 package app.wrap.link
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -10,6 +12,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.NetworkInterface
 
 class WrapError(message: String) : Exception(message)
 
@@ -29,7 +32,11 @@ object Core {
         val downloads = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Wrap")
         val why = start(c.applicationContext, File(c.filesDir, "link").path, downloads.path, name)
         if (why.isNotEmpty()) throw WrapError(why)
+        look(c)
     }
+
+    /** Tells the engine which networks are around the phone. "Local only" sends nowhere else, and nothing at all when there are none. */
+    fun look(c: Context) { val (nets, own) = nearby(c); go("lan", "nets" to nets, "own" to own) }
 
     /** Blocks: call from a background thread, or use [ask]. */
     fun go(cmd: String, vararg args: Pair<String, Any?>): JSONObject {
@@ -42,6 +49,19 @@ object Core {
         return r
     }
     suspend fun ask(cmd: String, vararg args: Pair<String, Any?>): JSONObject = withContext(Dispatchers.IO) { go(cmd, *args) }
+}
+
+private val NEAR = listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fe80::/10", "fc00::/7")
+private val NOT_NEAR = Regex("^(rmnet|ccmni|v4-|clat|dummy|tun|ppp|ip6|sit|ipsec|lo)")
+/** On Wi-Fi every private address, otherwise only what hangs on the phone's own hotspot or cable. Also the phone's addresses there. */
+private fun nearby(c: Context): Pair<List<String>, List<String>> {
+    val m = c.getSystemService(ConnectivityManager::class.java); val n = m.activeNetwork
+    val wifi = m.getNetworkCapabilities(n)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } == true
+    @Suppress("DEPRECATION") val joined = m.allNetworks.mapNotNull { m.getLinkProperties(it)?.interfaceName }.toSet()
+    val shared = runCatching { NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isPointToPoint && it.name !in joined && !NOT_NEAR.containsMatchIn(it.name) } }.getOrDefault(emptyList())
+        .flatMap { it.interfaceAddresses }.map { "${it.address.hostAddress}/${it.networkPrefixLength}" }
+    val own = (if (wifi) m.getLinkProperties(n)?.linkAddresses.orEmpty().map { "${it.address.hostAddress}/${it.prefixLength}" } else emptyList()) + shared
+    return (if (wifi) NEAR + own else own) to own
 }
 
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }

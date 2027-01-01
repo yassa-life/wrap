@@ -1,4 +1,5 @@
 //! Shared engine for phone and laptop. Everything goes through `Core::call(json) -> json`.
+pub mod nearby;
 pub mod pairing;
 pub mod queue;
 pub mod route;
@@ -7,7 +8,7 @@ pub mod wrap;
 #[cfg(target_os = "android")]
 mod android;
 
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, endpoint::{Connection, presets}};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr, address_lookup::{AddressLookupBuilder, DnsAddressLookup, PkarrPublisher, PkarrResolver}, endpoint::{Connection, PortmapperConfig, presets}};
 use pairing::{Offer, Ticket};
 use queue::Db;
 use serde_json::{Value, json};
@@ -65,6 +66,13 @@ pub struct Inner {
     hand: std::sync::OnceLock<Box<Hand>>,
     /// Set off to look for missing devices now instead of waiting for the next try.
     dial: Notify,
+    /// The networks around this device: where it may send in local mode, and its own addresses there.
+    lan: Mutex<(Vec<nearby::Net>, Vec<nearby::Net>)>,
+    near: std::sync::OnceLock<Arc<tokio::net::UdpSocket>>,
+    /// Whether relays and lookup are on right now. Nothing means they never may be.
+    far: Option<tokio::sync::Mutex<bool>>,
+    /// Whether sending is limited to nearby networks right now.
+    held: AtomicBool,
 }
 
 pub struct Core {
@@ -114,6 +122,54 @@ impl Inner {
     pub(crate) fn blocked(&self, peer: &str, c: &Connection) -> bool {
         let metered = self.metered.load(Relaxed) || self.peer_metered.lock().unwrap().contains(peer);
         route::costs_data(Self::path(c).0, metered) && !self.data_allowed.lock().unwrap().contains(peer)
+    }
+    /// Local mode never uses the internet. Phones start in it, because there the internet can be mobile data.
+    fn local(&self) -> bool {
+        match self.db.setting("mode").ok().flatten().as_deref() { Some(m) => m == "local", None => cfg!(target_os = "android") }
+    }
+    /// That device is in local mode, so looking for it over the internet only costs data.
+    fn peer_local(&self, peer: &str) -> bool {
+        self.db.setting(&format!("local:{peer}")).ok().flatten().is_some()
+    }
+    fn hello(&self) -> Value {
+        json!({"t":"hello","name":self.name(),"addrs":self.addrs(),"metered":self.metered.load(Relaxed),"local":self.local()})
+    }
+    fn greet(&self) -> impl Future<Output = ()> + Send + 'static {
+        let (h, to) = (self.hello(), self.online());
+        async move { for (_, c) in to { let _ = ask(&c, h.clone(), Duration::from_secs(4)).await; } }
+    }
+    /// Makes the engine follow the mode and the networks around it.
+    async fn settle(&self) {
+        let local = self.local();
+        let nets = self.lan.lock().unwrap().0.clone();
+        if local {
+            let mut left = false;
+            for (_, c) in self.online() {
+                if nets.is_empty() || Self::path(&c).0 == route::Path::Relay { c.close(0u32.into(), b"local only"); left = true; }
+            }
+            // The goodbye has to be on its way before nothing may be sent any more.
+            if left && !self.held.load(Relaxed) { tokio::time::sleep(Duration::from_millis(200)).await; }
+        }
+        if self.held.swap(local, Relaxed) || local { *iroh::ONLY.write().unwrap_or_else(|e| e.into_inner()) = local.then_some(nets); }
+        let Some(far) = &self.far else { return };
+        let mut on = far.lock().await;
+        let gates = gateways();
+        // Online through a phone in local mode: this laptop's relay traffic would be that phone's mobile data.
+        let want = !self.local() && !self.db.peers().unwrap_or_default().iter().any(|p| self.peer_local(&p.id) && nearby::through(self, &p.id, &p.addrs, &gates));
+        if *on == want { return; }
+        let relays = RelayMode::Default.relay_map();
+        for r in relays.relays::<Vec<_>>() {
+            if want { self.ep.insert_relay(r.url.clone(), r.clone()).await; } else { self.ep.remove_relay(&r.url).await; }
+        }
+        if let Ok(l) = self.ep.address_lookup() {
+            l.clear();
+            if want {
+                if let Ok(x) = PkarrPublisher::n0_dns().into_address_lookup(&self.ep) { l.add(x); }
+                if let Ok(x) = PkarrResolver::n0_dns().into_address_lookup(&self.ep) { l.add(x); }
+                if let Ok(x) = DnsAddressLookup::n0_dns().into_address_lookup(&self.ep) { l.add(x); }
+            }
+        }
+        *on = want;
     }
     fn target(id: &str, addrs: &str) -> Result<EndpointAddr, String> {
         let list = addrs.split(',').filter_map(|a| {
@@ -170,7 +226,7 @@ async fn speed(c: &Connection) -> Res {
 
 fn adopt(i: &Arc<Inner>, peer: String, c: Connection) {
     i.conns.lock().unwrap().insert(peer.clone(), c.clone());
-    let hello = json!({"t":"hello","name":i.name(),"addrs":i.addrs(),"metered":i.metered.load(Relaxed)});
+    let hello = i.hello();
     let i = i.clone();
     tokio::spawn(async move {
         let _ = ask(&c, hello, Duration::from_secs(10)).await;
@@ -261,6 +317,11 @@ async fn answer(i: &Arc<Inner>, c: &Connection, peer: &str, t: &str, m: Value) -
         }
         "hello" => {
             i.db.add_peer(peer, &clean_name(m["name"].as_str().unwrap_or("")), m["addrs"].as_str().unwrap_or("")).map_err(txt)?;
+            let key = format!("local:{peer}");
+            if (m["local"] == true) != i.peer_local(peer) {
+                if m["local"] == true { i.db.set_setting(&key, "1") } else { i.db.drop_setting(&key) }.map_err(txt)?;
+                i.dial.notify_one();
+            }
             let mut set = i.peer_metered.lock().unwrap();
             if m["metered"] == true { set.insert(peer.into()); } else { set.remove(peer); }
             i.wake.notify_one();
@@ -330,9 +391,22 @@ async fn keep_connected(i: Arc<Inner>) {
     // Every try wakes a phone's radio, so a phone tries less and less often. The laptop keeps trying, and opening the app tries at once.
     let slowest = Duration::from_secs(if cfg!(target_os = "android") { 120 } else { 10 });
     let mut gap = Duration::from_secs(4);
+    let mut asked: Option<Instant> = None;
     loop {
+        i.settle().await;
         let mut missing = false;
-        for p in i.db.peers().unwrap_or_default() {
+        #[cfg(windows)]
+        let own = nearby::own();
+        #[cfg(not(windows))]
+        let own = i.lan.lock().unwrap().1.clone();
+        // In local mode with no network around there is nobody to reach.
+        let peers = if i.local() && i.lan.lock().unwrap().0.is_empty() { vec![] } else { i.db.peers().unwrap_or_default() };
+        let gone: Vec<String> = peers.iter().filter(|p| i.conn(&p.id).is_none()).map(|p| p.id.clone()).collect();
+        if !gone.is_empty() && asked.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+            asked = Some(Instant::now());
+            nearby::ask(&i, &gone, &own).await;
+        }
+        for p in peers {
             if i.conn(&p.id).is_some() {
                 continue;
             }
@@ -342,7 +416,9 @@ async fn keep_connected(i: Arc<Inner>) {
             }
             let (i, busy) = (i.clone(), busy.clone());
             tokio::spawn(async move {
-                if let Ok(to) = Inner::target(&p.id, &format!("{},{}", p.addrs, route::at_gateways(&p.addrs, &gateways()))) {
+                let mut addrs = format!("{},{}", p.addrs, route::at_gateways(&p.addrs, &gateways()));
+                if i.peer_local(&p.id) { addrs = route::only_local(&addrs); }
+                if let Ok(to) = Inner::target(&p.id, &addrs) {
                     if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(15), i.ep.connect(to, ALPN)).await {
                         serve(i.clone(), c.clone());
                         adopt(&i, p.id.clone(), c);
@@ -425,7 +501,9 @@ impl Core {
         let ep = rt.block_on(async {
             let bind = async |port: u16| {
                 let b = if o.internet {
-                    Endpoint::builder(presets::N0)
+                    // Starts without relays and lookup; `settle` adds them when the mode allows it.
+                    let b = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(RelayMap::empty()));
+                    if cfg!(target_os = "android") { b.portmapper_config(PortmapperConfig::Disabled) } else { b }
                 } else {
                     Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
                 };
@@ -444,7 +522,7 @@ impl Core {
         let i = Arc::new(Inner {
             ep, db, downloads: o.downloads, receiving: Default::default(), conns: Default::default(), offer: Default::default(),
             pairing: Default::default(), events: Default::default(), progress: Default::default(), metered: AtomicBool::new(false),
-            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(), hand: Default::default(), dial: Notify::new(),
+            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(), hand: Default::default(), dial: Notify::new(), lan: Default::default(), near: Default::default(), far: o.internet.then(Default::default), held: Default::default(),
         });
         let a = i.clone();
         rt.spawn(async move {
@@ -460,6 +538,7 @@ impl Core {
                 });
             }
         });
+        if o.internet { rt.spawn(nearby::listen(i.clone())); }
         rt.spawn(keep_connected(i.clone()));
         rt.spawn(run_queue(i.clone()));
         Ok(Core { rt: Some(rt), i })
@@ -516,13 +595,13 @@ impl Core {
                 let peers: Vec<Value> = i.db.peers().map_err(txt)?.into_iter().map(|p| {
                     let c = i.conn(&p.id);
                     let (path, rtt) = c.as_ref().map(Inner::path).unwrap_or((route::Path::Relay, 0));
-                    json!({"id":p.id,"name":p.name,"seen":p.seen,"online":c.is_some(),"rtt":rtt,
+                    json!({"id":p.id,"name":p.name,"seen":p.seen,"online":c.is_some(),"local_only":i.local() || i.peer_local(&p.id),"rtt":rtt,
                         "route": match path { route::Path::Local => "local", route::Path::Internet => "internet", _ => "relay" },
                         "blocked": c.as_ref().is_some_and(|c| i.blocked(&p.id, c)),
                         "data_allowed": i.data_allowed.lock().unwrap().contains(&p.id)})
                 }).collect();
                 let pairing = i.pairing.lock().unwrap().as_ref().map(|p| json!({"code":p.code,"name":p.name,"role":p.role,"state":p.state}));
-                Ok(json!({"id":i.me(),"name":i.name(),"peers":peers,"port":i.ep.bound_sockets().iter().find(|a| a.is_ipv4()).map(|a| a.port()),"pairing":pairing,"downloads":i.downloads,
+                Ok(json!({"id":i.me(),"mode":if i.local() { "local" } else { "data" },"name":i.name(),"peers":peers,"port":i.ep.bound_sockets().iter().find(|a| a.is_ipv4()).map(|a| a.port()),"pairing":pairing,"downloads":i.downloads,
                     "counts": i.db.counts().map_err(txt)?.into_iter().collect::<HashMap<_, _>>()}))
             }
             "jobs" => {
@@ -645,11 +724,24 @@ impl Core {
                 i.metered.store(m["metered"] == true, Relaxed);
                 self.block(i.ep.network_change());
                 i.dial.notify_one();
-                let hello = json!({"t":"hello","name":i.name(),"addrs":i.addrs(),"metered":m["metered"] == true});
-                for (_, c) in i.online() {
-                    let h = hello.clone();
-                    self.rt.as_ref().unwrap().spawn(async move { ask(&c, h, Duration::from_secs(8)).await });
-                }
+                self.rt.as_ref().unwrap().spawn(i.greet());
+                ok
+            }
+            // Where local mode may send ("nets"), and this device's own addresses there ("own").
+            "lan" => {
+                let list = |k: &str| m[k].as_array().into_iter().flatten().filter_map(|v| nearby::net(v.as_str()?)).collect::<Vec<_>>();
+                let now = (list("nets"), list("own"));
+                let mut lan = i.lan.lock().unwrap();
+                if *lan != now { *lan = now; drop(lan); self.block(i.settle()); i.dial.notify_one(); }
+                ok
+            }
+            "mode" => {
+                let to = m["to"].as_str().filter(|t| ["local", "data"].contains(t)).ok_or("unknown mode")?;
+                i.db.set_setting("mode", to).map_err(txt)?;
+                self.block(i.greet()); // first, while the other device can still be reached
+                self.block(i.settle());
+                i.dial.notify_one();
+                i.wake.notify_one();
                 ok
             }
             "allow_data" => {

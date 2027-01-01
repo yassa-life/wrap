@@ -145,6 +145,18 @@ Wrap is careful never to quietly burn through your mobile data
   data. Large transfers and the screen stream pause with a clear message until
   you tap **Allow data** for that device.
 
+On top of that the phone has two modes, switched on Home or on the Link page:
+
+- **Local only** (the default) uses no internet data. Relays and lookup are off,
+  and the engine drops every packet that is not for the Wi-Fi, hotspot or cable
+  around the phone. With none of those it sends nothing at all. The laptop is
+  told, so it does not look for the phone over the internet either.
+- **Data mode** adds the internet routes, so the devices reach each other from
+  anywhere.
+
+On a new network they find each other with one small broadcast
+(`core/src/nearby.rs`) that only a linked device can recognise and answer.
+
 There's a neat detail here: when a phone shares its connection, it gets a fresh
 address on every reconnect, but it's always reachable as the **gateway** on the
 port it already used — so Wrap probes `gateway:port` to re-find it instantly over
@@ -241,7 +253,8 @@ sideload it.
 | `desktop/` | Rust | `Wrap.exe` for Windows: a tray icon plus a page served on `127.0.0.1` that only this user's browser can reach. Clipboard, screen capture (`jpeg-encoder`), file pickers, QR rendering, run-at-sign-in, per-app data usage. |
 | `unlock/` | Rust | The Windows Credential Provider DLL (`cdylib`) that performs the actual lock-screen sign-in. Built first, then embedded into `desktop`. |
 | `android/` | Kotlin | The Jetpack Compose app (`app.wrap`). Hosts `libwrapcore.so`, plus all the phone-only hardware features (camera/AR, sensors, usage stats, widgets, Quick Settings tile). |
-| `core/tests/` | Rust | `two_devices.rs` — an integration test that spins up two engines and exercises pairing + transfer with the internet disabled. |
+| `core/tests/` | Rust | `two_devices.rs` — an integration test that spins up two engines and exercises pairing + transfer with the internet disabled. `local_only.rs` checks that Local only hangs up when no network is around and links again when there is. |
+| `vendor/iroh/` | Rust | iroh 1.7.0 with two changes, marked `Wrap:`: network checks slow down when they keep failing, and a list of networks it may send to. |
 
 ## Building from source
 

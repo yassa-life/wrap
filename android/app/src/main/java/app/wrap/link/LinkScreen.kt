@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 
 fun routeText(p: JSONObject) = when {
-    !p.getBoolean("online") -> "Offline. Files wait in the queue."
+    !p.getBoolean("online") -> if (p.optBoolean("local_only")) "Not on the same Wi-Fi, hotspot or cable. Files wait." else "Offline. Files wait in the queue."
     p.getString("route") == "local" -> "Direct, no internet data"
     p.getString("route") == "internet" -> "Direct over the internet"
     else -> "Through an encrypted relay"
@@ -61,6 +61,10 @@ fun LinkScreen(pairUri: MutableStateFlow<String?>) {
             item { Panel { Title("Check your laptop"); Big(p.getString("code"), Modifier.padding(vertical = 8.dp)); Note("If the laptop shows the same number, choose \"Yes, link it\" there."); Spacer(Modifier.height(look.gap)); Act("Cancel") { nav.act { Core.ask("pair_answer", "yes" to false) } } } }
         }
         items(peers, key = { it.getString("id") }) { p -> Peer(p) }
+        if (peers.isNotEmpty()) item { status?.let { s -> Panel {
+            Title("Connection"); ModeSwitch(s.getString("mode"))
+            Note(if (s.getString("mode") == "local") "Uses no internet data. Works on the same Wi-Fi, hotspot or cable." else "Works anywhere, and uses a little internet data all the time, also on mobile data. Files over mobile data still wait for your OK.")
+        } } }
         if (peers.isNotEmpty() && !free) item { NeedAccess("Wrap links again by itself. To stop Android's battery saving from pausing it, choose \"All apps\" in the list, find Wrap and pick \"Don't optimise\".", "Keep the link on") { c.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
         item {
             Panel {
@@ -86,6 +90,16 @@ fun LinkScreen(pairUri: MutableStateFlow<String?>) {
         }
         if (jobs.isEmpty()) item { Note("Nothing sent yet. Pick files in Files, or use Share in any app.") }
         items(jobs, key = { it.getLong("id") }) { JobRow(it) }
+    }
+}
+
+/** The switch between staying on nearby networks and using the internet. */
+@Composable
+fun ModeSwitch(mode: String) {
+    val nav = LocalNav.current
+    var now by remember(mode) { mutableStateOf(mode) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((id, name) in listOf("local" to "Local only", "data" to "Data mode")) FilterChip(now == id, { if (now != id) { now = id; nav.act { Core.ask("mode", "to" to id) } } }, { Text(name) })
     }
 }
 

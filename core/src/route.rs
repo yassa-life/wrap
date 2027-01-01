@@ -29,6 +29,11 @@ pub fn at_gateways(known: &str, gateways: &[std::net::Ipv4Addr]) -> String {
     gateways.iter().flat_map(|g| ports.iter().map(move |p| format!("{g}:{p}"))).collect::<Vec<_>>().join(",")
 }
 
+/// Leaves out what is only reachable over the internet.
+pub fn only_local(addrs: &str) -> String {
+    addrs.split(',').filter(|a| a.parse::<std::net::SocketAddr>().is_ok_and(|a| classify(Some(a.ip())) == Path::Local)).collect::<Vec<_>>().join(",")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

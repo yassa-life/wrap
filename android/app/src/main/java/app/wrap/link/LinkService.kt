@@ -46,6 +46,8 @@ class LinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var ringer: Ringer
     private val onUnlock = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { Backup.look(); thread { refreshWidgets(this@LinkService) } } }
+    /** Android says nothing about the phone's own hotspot or cable through the network callback. */
+    private val onShare = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = tell(null) }
     @Volatile private var alive = true
     private lateinit var net: ConnectivityManager
 
@@ -57,7 +59,7 @@ class LinkService : Service() {
     private var metered = false
     private fun tell(m: Boolean?) {
         if (m != null) { if (m == metered) return; metered = m }
-        thread { runCatching { Core.go("net", "metered" to metered) } }
+        thread { runCatching { Core.look(this@LinkService); Core.go("net", "metered" to metered) } }
     }
 
     override fun onBind(i: Intent?) = null
@@ -83,6 +85,7 @@ class LinkService : Service() {
         thread {
             runCatching { Core.begin(this) }.onFailure { stopSelf(); return@thread }
             net.registerDefaultNetworkCallback(watch)
+            registerReceiver(onShare, android.content.IntentFilter("android.net.conn.TETHER_STATE_CHANGED"))
             thread { watchClipboard() }
             thread { watchHotspot() }
             thread { Backup.run(this) { alive } }
@@ -119,7 +122,7 @@ class LinkService : Service() {
     override fun onDestroy() {
         alive = false; capSaved.release(); Backup.look()
         unregisterReceiver(onUnlock); ringer.stop()
-        runCatching { net.unregisterNetworkCallback(watch) }
+        runCatching { net.unregisterNetworkCallback(watch) }; runCatching { unregisterReceiver(onShare) }
         super.onDestroy()
     }
 

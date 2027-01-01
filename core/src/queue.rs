@@ -71,6 +71,9 @@ impl Db {
         self.c().execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [k, v]).map(|_| ())
     }
 
+    pub fn drop_setting(&self, k: &str) -> R<()> {
+        self.c().execute("DELETE FROM settings WHERE k=?", [k]).map(|_| ())
+    }
     pub fn peers(&self) -> R<Vec<Peer>> {
         self.c().prepare("SELECT id,name,addrs,seen FROM peers ORDER BY name")?
             .query_map([], |r| Ok(Peer { id: r.get(0)?, name: r.get(1)?, addrs: r.get(2)?, seen: r.get(3)? }))?.collect()
@@ -80,7 +83,6 @@ impl Db {
     }
     pub fn add_peer(&self, id: &str, name: &str, addrs: &str) -> R<()> {
         // Older addresses stay, newest first, so coming back to a known network works without the internet.
-        // shortcut: a new address on a network that blocks the relay needs linking again, add local discovery if that happens often
         let old: String = self.c().query_row("SELECT addrs FROM peers WHERE id=?", [id], |r| r.get(0)).optional()?.unwrap_or_default();
         let mut all: Vec<&str> = vec![];
         for a in addrs.split(',').chain(old.split(',')) {
