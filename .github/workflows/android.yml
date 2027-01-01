@@ -90,7 +90,7 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
-      # The unlock DLL is built for the gnullvm target; .cargo/config.toml points its
+      # The unlock and camera DLLs are built for the gnullvm target; .cargo/config.toml points its
       # linker/CC/AR at a local path, so override them (cargo env vars beat config files).
       - name: Install llvm-mingw
         shell: pwsh
@@ -108,9 +108,9 @@ jobs:
             "AR_x86_64_pc_windows_gnullvm=$bin\llvm-ar.exe"
           )
 
-      # The exe embeds this DLL via include_bytes!, so it must exist before the exe is built.
-      - name: Build unlock DLL (gnullvm)
-        run: cargo build --release -p wrap-unlock --target x86_64-pc-windows-gnullvm
+      # The exe embeds these DLLs via include_bytes!, so they must exist before the exe is built.
+      - name: Build unlock and camera DLLs (gnullvm)
+        run: cargo build --release -p wrap-unlock -p wrap-camera --target x86_64-pc-windows-gnullvm
 
       - name: Build Wrap.exe
         run: cargo build --release --bin Wrap
