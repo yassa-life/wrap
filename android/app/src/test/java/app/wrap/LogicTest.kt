@@ -91,6 +91,14 @@ class LogicTest {
         assertEquals(0 to "o", typing("hell", "hello")); assertEquals(2 to "he", typing("say teh", "say the")); assertEquals(5 to "", typing("hello", ""))
         assertEquals("an emoji is one backspace", 1 to "", typing("a😀", "a")); assertEquals("never half an emoji", 1 to "😁", typing("😀", "😁"))
     }
+    @Test fun turnsAndPacksCameraPictures() {
+        assertEquals(listOf(90, 180, 270, 0, 90), listOf(0, 90, 180, 270, 350).map { app.wrap.link.upright(90, it, false) })
+        assertEquals(listOf(270, 180, 90, 0), listOf(0, 90, 180, 270).map { app.wrap.link.upright(270, it, true) })
+        // 4 x 2 pixels, rows padded to 6, colours two apart and the last padding missing, as Android hands them out.
+        val y = byteArrayOf(1, 2, 3, 4, 0, 0, 5, 6, 7, 8)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 30, 20, 31, 21), app.wrap.link.pack(4, 2, y, 6, byteArrayOf(20, 0, 21), byteArrayOf(30, 0, 31), 6, 2))
+    }
+
     @Test fun sortsBothWaysWithFoldersFirst() {
         class F(val n: String, val dir: Boolean, val t: Long, val s: Long, val m: Long)
         val all = listOf(F("b", false, 3, 10, 1), F("A", false, 1, 30, 3), F("c", false, 2, 10, 2), F("zip", true, 0, 0, 0), F("Art", true, 9, 0, 9))

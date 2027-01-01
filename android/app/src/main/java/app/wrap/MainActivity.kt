@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
                         "backup" -> Page("Photo backup", true) { app.wrap.files.BackupPanel() }
                         "control" -> app.wrap.link.ControlScreen()
                         "screen" -> app.wrap.link.ScreenScreen()
+                        "webcam" -> app.wrap.link.WebcamScreen()
                         "network" -> app.wrap.net.NetworkScreen()
                         "signal" -> app.wrap.measure.SignalScreen()
                         "design" -> DesignScreen()
@@ -149,7 +150,7 @@ fun ToolsScreen() {
         listOf(
             Triple("laptop_files", "Laptop files", "See, preview and download files from your laptop"),
             Triple("backup", "Photo backup", "Photos you put in one folder are copied to the laptop"),
-            Triple("webcam", "Webcam", "Use this phone as the laptop's camera, over the cable"),
+            Triple("webcam", "Webcam", "Use this phone as the laptop's camera, over Wi-Fi or the cable"),
             Triple("control", "Laptop control", "Use this phone as a mouse, or see the laptop's screen"),
             Triple("network", "Network", "Speed, Wi-Fi band and signal, devices, hotspot, ports"),
             Triple("sensors", "Sensors and hardware", "See every sensor and test it"),
@@ -159,7 +160,7 @@ fun ToolsScreen() {
             Triple("widgets", "Widgets", "Put the laptop and today's numbers on the home screen"),
             Triple("design", "Design", "Colours, corners, cards, .wrap files"),
             Triple("access", "Advanced access", "Shizuku: per-app RAM, power, USB switch"),
-        ).forEach { (id, t, s) -> Panel(onClick = { when (id) { "laptop_files" -> { app.wrap.files.startOnLaptop = true; nav.go("files") }; "webcam" -> nav.go("access"); else -> nav.go(id) } }) { Line(t, "", s, { Icon(icon(when (id) { "design" -> "tools"; "widgets" -> "clipboard"; "access" -> "usb"; "laptop_files" -> "folder"; "backup" -> "send"; else -> id }), null, tint = look.accent) }) } }
+        ).forEach { (id, t, s) -> Panel(onClick = { when (id) { "laptop_files" -> { app.wrap.files.startOnLaptop = true; nav.go("files") }; else -> nav.go(id) } }) { Line(t, "", s, { Icon(icon(when (id) { "design" -> "tools"; "widgets" -> "clipboard"; "access" -> "usb"; "laptop_files" -> "folder"; "backup" -> "send"; else -> id }), null, tint = look.accent) }) } }
     }
 }
 

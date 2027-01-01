@@ -131,41 +131,46 @@ fn refused(hello_only: bool, why: &str) -> String {
     "Windows refused it, but your password may be right: this laptop only allows Windows Hello. In Windows Settings, Accounts, Sign-in options, turn off \"only allow Windows Hello sign-in for Microsoft accounts on this device\". Then sign in once with your password and try again.".into()
 }
 
-fn dll() -> Res<PathBuf> {
+fn dll() -> Res<PathBuf> { place("wrap_unlock.dll") }
+/// Files that Windows loads by itself stand where only an administrator can change them.
+pub fn place(name: &str) -> Res<PathBuf> {
     // Asked from Windows, not from the environment: this is also used with administrator rights.
     let p = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) }.map_err(txt)?;
     let d = PathBuf::from(unsafe { p.to_string() }.unwrap_or_default()); unsafe { CoTaskMemFree(Some(p.0.cast())) };
-    Ok(d.join("Wrap").join("wrap_unlock.dll"))
+    Ok(d.join("Wrap").join(name))
 }
+/// Any build counts: two builds of the same code differ. Give the file a new name when what it expects changes.
 fn installed() -> bool {
     let mut n = 0;
-    dll().is_ok_and(|d| std::fs::read(d).is_ok_and(|b| b == DLL)) && unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(format!(r"{PROVIDERS}\{ID}")), None, RRF_RT_REG_SZ, None, None, Some(&mut n)) }.is_ok()
+    dll().is_ok_and(|d| d.is_file()) && unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(format!(r"{PROVIDERS}\{ID}")), None, RRF_RT_REG_SZ, None, None, Some(&mut n)) }.is_ok()
 }
 /// Runs this program once as administrator, after Windows asked the owner.
-fn elevated(what: &str) -> Res<()> {
+pub fn elevated(what: &str) -> Res<()> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?; let (exe, what) = (HSTRING::from(exe.as_path()), HSTRING::from(what));
     let mut i = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOCLOSEPROCESS, lpVerb: w!("runas"), lpFile: PCWSTR(exe.as_ptr()), lpParameters: PCWSTR(what.as_ptr()), nShow: SW_HIDE.0, ..Default::default() };
     unsafe {
         ShellExecuteExW(&mut i).map_err(|_| "Windows needs your permission for this, and it was not given.")?;
         let p = Owned::new(i.hProcess); WaitForSingleObject(*p, 60_000); let mut code = 1;
         GetExitCodeProcess(*p, &mut code).map_err(txt)?;
-        if code == 0 { Ok(()) } else { Err("The lock screen part could not be changed.".into()) }
+        if code == 0 { Ok(()) } else { Err("Windows could not change that part. Restart the laptop and try again.".into()) }
     }
 }
+pub fn set(key: &str, name: Option<&str>, v: &str) -> bool {
+    let v: Vec<u16> = v.encode_utf16().chain([0]).collect(); let name = name.map(HSTRING::from);
+    unsafe { RegSetKeyValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())), REG_SZ.0, Some(v.as_ptr().cast()), v.len() as u32 * 2) }.is_ok()
+}
+pub fn forget(key: &str) -> bool { matches!(unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(key)) }, ERROR_SUCCESS | ERROR_FILE_NOT_FOUND) }
 /// The administrator part. `None` when the program was started normally.
 pub fn admin(arg: &str) -> Option<bool> {
     let class = format!(r"SOFTWARE\Classes\CLSID\{ID}"); let provider = format!(r"{PROVIDERS}\{ID}");
-    let set = |key: &str, name: Option<&str>, v: &str| { let v: Vec<u16> = v.encode_utf16().chain([0]).collect(); let name = name.map(HSTRING::from);
-        unsafe { RegSetKeyValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr())), REG_SZ.0, Some(v.as_ptr().cast()), v.len() as u32 * 2) }.is_ok() };
-    let drop = |key: &str| matches!(unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, &HSTRING::from(key)) }, ERROR_SUCCESS | ERROR_FILE_NOT_FOUND);
     Some(match arg {
         "--install-unlock" => (|| {
             let d = dll().ok()?; std::fs::create_dir_all(d.parent()?).ok()?; std::fs::write(&d, DLL).ok()?;
             // Told to Windows last, so it never points at a file that is not there. Clearing the start count also undoes the safety stop.
-            (drop(r"SOFTWARE\Wrap") && set(&format!(r"{class}\InprocServer32"), None, d.to_str()?) && set(&format!(r"{class}\InprocServer32"), Some("ThreadingModel"), "Apartment") && set(&provider, None, "Wrap")).then_some(())
+            (forget(r"SOFTWARE\Wrap") && set(&format!(r"{class}\InprocServer32"), None, d.to_str()?) && set(&format!(r"{class}\InprocServer32"), Some("ThreadingModel"), "Apartment") && set(&provider, None, "Wrap")).then_some(())
         })().is_some(),
         "--remove-unlock" => {
-            let gone = drop(&provider) & drop(&class) & drop(r"SOFTWARE\Wrap");
+            let gone = forget(&provider) & forget(&class) & forget(r"SOFTWARE\Wrap");
             if let Ok(d) = dll() { let _ = std::fs::remove_file(&d); if let Some(p) = d.parent() { let _ = std::fs::remove_dir(p); } }
             gone
         }

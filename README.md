@@ -64,7 +64,7 @@ code — they just wire different hardware to it.
 | 📋 | **Clipboard sync** | Copy on one device, paste on the other. A Quick Settings tile sends the current clipboard in one tap; "secret" clips are flagged so they aren't kept. |
 | 🔓 | **Unlock the laptop** | Approve with a fingerprint on the phone to sign in to Windows — the password never leaves the laptop in the clear. |
 | 🖱️ | **Remote control** | Use the phone as a trackpad + keyboard, and view the laptop screen as a live JPEG stream that only redraws when it changes. |
-| 📷 | **Webcam** | One button turns a supported phone into a USB webcam (directly with Shizuku, otherwise it opens the USB page). |
+| 📷 | **Webcam** | The phone is a camera for the laptop: over Wi-Fi as "Wrap camera" (Windows 11, set up once on the laptop's page), or over the cable on a supported phone. |
 | 🔔 | **Ring to find** | Ring either device at full volume and silence it from either side. |
 | 📡 | **Find the phone** | Locate it on small networks via the gateway, with an on-screen signal-strength finder. |
 | 📏 | **AR tape measure** | Measure short distances with the phone camera — using the laser next to the camera where the phone has one, and ARCore otherwise. |
@@ -252,6 +252,7 @@ sideload it.
 | `core/` | Rust | The shared engine (`wrapcore`). `Core::call(json) -> json`. Owns pairing, the connection pool, the durable queue, routing and file transfer over iroh. Compiled to `libwrapcore.so` for Android and linked into the desktop binary. |
 | `desktop/` | Rust | `Wrap.exe` for Windows: a tray icon plus a page served on `127.0.0.1` that only this user's browser can reach. Clipboard, screen capture (`jpeg-encoder`), file pickers, QR rendering, run-at-sign-in, per-app data usage. |
 | `unlock/` | Rust | The Windows Credential Provider DLL (`cdylib`) that performs the actual lock-screen sign-in. Built first, then embedded into `desktop`. |
+| `camera/` | Rust | The "Wrap camera" DLL (`cdylib`) that Windows' camera service loads. It only shows pictures that `desktop` hands it through a local pipe. Built first, then embedded into `desktop`. |
 | `android/` | Kotlin | The Jetpack Compose app (`app.wrap`). Hosts `libwrapcore.so`, plus all the phone-only hardware features (camera/AR, sensors, usage stats, widgets, Quick Settings tile). |
 | `core/tests/` | Rust | `two_devices.rs` — an integration test that spins up two engines and exercises pairing + transfer with the internet disabled. `local_only.rs` checks that Local only hangs up when no network is around and links again when there is. |
 | `vendor/iroh/` | Rust | iroh 1.7.0 with two changes, marked `Wrap:`: network checks slow down when they keep failing, and a list of networks it may send to. |
@@ -264,7 +265,7 @@ The desktop app embeds the credential-provider DLL, so build that first, then th
 app:
 
 ```powershell
-cargo build --release -p wrap-unlock --target x86_64-pc-windows-gnullvm
+cargo build --release -p wrap-unlock -p wrap-camera --target x86_64-pc-windows-gnullvm
 cargo build --release --bin Wrap
 ```
 

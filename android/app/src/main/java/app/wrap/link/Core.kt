@@ -24,6 +24,10 @@ object Core {
     /** The laptop's screen: JSON, a zero byte, then a JPEG if the screen changed. Blocks. */
     @JvmStatic external fun screen(message: String): ByteArray
 
+    /** Whether the laptop waits for a picture of this phone's camera, and handing it one. */
+    @JvmStatic external fun wanted(): Boolean
+    @JvmStatic external fun show(turn: Int, jpeg: ByteArray)
+
     /** Goes up whenever the design changed, from here or from the laptop. */
     val themeVersion = MutableStateFlow(0)
 

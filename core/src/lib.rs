@@ -73,6 +73,8 @@ pub struct Inner {
     far: Option<tokio::sync::Mutex<bool>>,
     /// Whether sending is limited to nearby networks right now.
     held: AtomicBool,
+    /// The phone's camera while it is shared: with whom, pictures so far, and who waits for the next one.
+    cam: Mutex<Option<(String, u64, VecDeque<oneshot::Sender<(Value, Vec<u8>)>>)>>,
 }
 
 pub struct Core {
@@ -258,10 +260,15 @@ fn serve(i: Arc<Inner>, c: Connection) {
                         n += k;
                     }
                     let _ = write_msg(&mut s, &json!({"mbps": n as f64 * 8e-6 / start.elapsed().as_secs_f64()})).await;
+                } else if t == "cam" {
+                    let (v, jpeg) = if i.blocked(&peer, &c) { (json!({"err":"this would use mobile data"}), vec![]) } else { next_picture(&i, &peer).await };
+                    if write_msg(&mut s, &v).await.is_ok() {
+                        let _ = s.write_all(&jpeg).await;
+                    }
                 } else if t == "hand" {
                     // The switch is checked for every message, so turning it off stops control at once. Unlocking has its own key instead.
-                    let op = m["op"].as_str().unwrap_or("").to_string(); let files = op.starts_with("files_");
-                    let on = op.starts_with("unlock") || i.db.setting(if files { "ui_files" } else { "ui_control" }).ok().flatten().as_deref() == Some("1");
+                    let op = m["op"].as_str().unwrap_or("").to_string(); let mut m = m; m["from"] = json!(peer); let files = op.starts_with("files_");
+                    let on = op.starts_with("unlock") || op.starts_with("cam_") || i.db.setting(if files { "ui_files" } else { "ui_control" }).ok().flatten().as_deref() == Some("1");
                     let done: Result<(Value, Vec<u8>), String> = if on {
                         tokio::task::spawn_blocking(move || {
                             let (v, jpeg) = i.hand.get().ok_or("this device cannot be controlled".to_string())?(&op, &m)?;
@@ -286,6 +293,14 @@ fn serve(i: Arc<Inner>, c: Connection) {
         }
         i.dial.notify_one();
     });
+}
+
+/// A picture is only made once somebody waits for it, so a slow network shows fewer pictures instead of old ones.
+async fn next_picture(i: &Inner, peer: &str) -> (Value, Vec<u8>) {
+    let off = || (json!({"err":"the phone's camera is off"}), vec![]);
+    let (tx, rx) = oneshot::channel();
+    match i.cam.lock().unwrap().as_mut() { Some((p, _, wait)) if p == peer && wait.len() < 8 => wait.push_back(tx), _ => return off() }
+    match tokio::time::timeout(Duration::from_secs(1), rx).await { Ok(Ok(p)) => p, Ok(Err(_)) => off(), Err(_) => (json!({"n": 0}), vec![]) }
 }
 
 async fn answer(i: &Arc<Inner>, c: &Connection, peer: &str, t: &str, m: Value) -> Res {
@@ -522,7 +537,7 @@ impl Core {
         let i = Arc::new(Inner {
             ep, db, downloads: o.downloads, receiving: Default::default(), conns: Default::default(), offer: Default::default(),
             pairing: Default::default(), events: Default::default(), progress: Default::default(), metered: AtomicBool::new(false),
-            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(), hand: Default::default(), dial: Notify::new(), lan: Default::default(), near: Default::default(), far: o.internet.then(Default::default), held: Default::default(),
+            peer_metered: Default::default(), data_allowed: Default::default(), wake: Notify::new(), hand: Default::default(), dial: Notify::new(), lan: Default::default(), near: Default::default(), far: o.internet.then(Default::default), held: Default::default(), cam: Default::default(),
         });
         let a = i.clone();
         rt.spawn(async move {
@@ -578,6 +593,26 @@ impl Core {
         self.block(picture(&c, json!({"t":"hand","op":"files_thumb","path":m["thumb"],"px":m["px"]})))
     }
     /// The other device's screen. `seen` is the `hash` of the last picture, so an unchanged screen costs almost nothing.
+    /// Whether the other device waits for a picture of this phone's camera.
+    pub fn wanted(&self) -> bool {
+        self.i.cam.lock().unwrap().as_mut().is_some_and(|c| { c.2.retain(|s| !s.is_closed()); !c.2.is_empty() })
+    }
+    /// Hands one picture of this phone's camera to whoever waits longest.
+    pub fn show(&self, mut v: Value, jpeg: Vec<u8>) {
+        let mut cam = self.i.cam.lock().unwrap();
+        let Some((_, n, wait)) = cam.as_mut() else { return };
+        *n += 1;
+        v["n"] = json!(*n);
+        let mut p = (v, jpeg);
+        while let Some(s) = wait.pop_front() { match s.send(p) { Ok(()) => return, Err(back) => p = back } }
+    }
+    /// The next picture from that phone's camera. Waits up to a second for one.
+    pub fn look(&self, peer: &str) -> Result<(Value, Vec<u8>), String> {
+        let c = self.i.conn(peer).ok_or("that device is offline")?;
+        if self.i.blocked(peer, &c) { return Err("this would use mobile data".into()); }
+        self.block(picture(&c, json!({"t":"cam"})))
+    }
+
     pub fn screen(&self, m: &Value) -> Result<(Value, Vec<u8>), String> {
         let (p, c) = self.live(m)?;
         if self.i.blocked(&p, &c) {
@@ -750,6 +785,20 @@ impl Core {
                 if m["yes"] == true { set.insert(p); } else { set.remove(&p); }
                 i.wake.notify_one();
                 ok
+            }
+            "cam" => {
+                *i.cam.lock().unwrap() = None;
+                let live = self.live(m);
+                if m["on"] != true {
+                    if let Ok((_, c)) = live { let _ = self.block(ask(&c, json!({"t":"hand","op":"cam_off"}), short)); }
+                    return ok;
+                }
+                let (p, c) = live?;
+                if i.blocked(&p, &c) { return Err("this would use mobile data".into()); }
+                *i.cam.lock().unwrap() = Some((p, 0, Default::default()));
+                let r = self.block(ask(&c, json!({"t":"hand","op":"cam_on"}), Duration::from_secs(12)));
+                if r.is_err() { *i.cam.lock().unwrap() = None; }
+                r
             }
             "dial" => { i.dial.notify_one(); ok }
             "next_event" => {

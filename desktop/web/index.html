@@ -51,6 +51,8 @@ label{display:flex;gap:8px;align-items:center}.warn{color:var(--accent)}[hidden]
     <div id="folders2"></div><button id="fadd">Add a folder</button></section>
   <section><h2>Phone unlock</h2><p class="dim"><small id="untext"></small></p>
     <div class="row"><button id="unset"></button><button id="unoff">Remove</button></div></section>
+  <section><h2>Phone camera</h2><p class="dim"><small id="camtext"></small></p>
+    <div class="row"><button id="camset">Set up</button><button id="camoff">Remove</button></div></section>
   <section><h2>Design</h2><p class="dim"><small id="tname"></small></p>
     <div class="row"><label class="file">Open .wrap file<input type="file" id="tin" accept=".wrap,.json" hidden></label><button id="tout">Save</button><button id="tsend">Send to phone</button></div></section>
 </aside>
@@ -119,6 +121,9 @@ $('clip').onclick=run(async()=>{await call('clip_now');say('Clipboard sent')});
 const unlock=on=>{$('unoff').hidden=!on;$('unset').textContent=on?'Set up again':'Set up phone unlock';$('untext').textContent=on?'Your password is stored encrypted on this laptop, and only your phone can open it. Set it up again after changing your password. It does not work right after a restart, before you sign in.':'Unlock this laptop with your fingerprint on the phone. You type your Microsoft account password once, and Windows asks for permission.'};
 $('unset').onclick=run(async()=>{unlock((await call('unlock_setup')).on);say('Now open Tools, Laptop control, Unlock on your phone within 10 minutes')});
 $('unoff').onclick=run(async()=>{unlock((await call('unlock_off')).on);say('Phone unlock was removed')});
+const camera=on=>{$('camset').hidden=on;$('camoff').hidden=!on;$('camtext').textContent=on?'Open Tools, Webcam on your phone and press Start. Then choose "Wrap camera" in Zoom, Teams or your browser.':'Use your phone as a camera for this laptop over Wi-Fi. Windows asks for your permission once.'};
+$('camset').onclick=run(async()=>{camera((await call('camera_setup')).on);say('The camera is ready. Start it on your phone')});
+$('camoff').onclick=run(async()=>{camera((await call('camera_off')).on);say('The camera was removed')});
 $('fil').onchange=run(e=>call('setting',{k:'ui_files',v:$('fil').checked?'1':'0'}));
 function showShared(s){$('folders2').replaceChildren(...s.folders.map(f=>{const r=el('div','row');r.append(el('small','',f));if(s.extra.includes(f))r.append(btn('Remove',async()=>showShared(await call('files_remove',{path:f})),'act'));return r}))}
 $('fadd').onclick=run(async()=>showShared(await call('files_add')));
@@ -129,7 +134,7 @@ $('tin').onchange=run(async()=>{const f=$('tin').files[0];$('tin').value='';if(f
 $('tout').onclick=()=>{const a=el('a');a.href='data:application/json;charset=utf-8,'+encodeURIComponent(themeText);a.download='design.wrap';a.click()};
 $('tsend').onclick=run(async()=>{await call('theme_send',peer());say('Design sent')});
 $('net').onchange=$('days').onchange=run(usage);
-run(async()=>{const s=await call('setting',{k:'ui_clip_auto'});$('auto').checked=s.v!=='0';$('ctl').checked=(await call('setting',{k:'ui_control'})).v==='1';unlock((await call('unlock_info')).on);$('fil').checked=(await call('setting',{k:'ui_files'})).v==='1';showShared(await call('files_shared'));const{networks}=await call('networks');$('net').replaceChildren(...networks.map(n=>new Option(n,n)));await usage()})();
+run(async()=>{const s=await call('setting',{k:'ui_clip_auto'});$('auto').checked=s.v!=='0';$('ctl').checked=(await call('setting',{k:'ui_control'})).v==='1';unlock((await call('unlock_info')).on);camera((await call('camera_info')).on);$('fil').checked=(await call('setting',{k:'ui_files'})).v==='1';showShared(await call('files_shared'));const{networks}=await call('networks');$('net').replaceChildren(...networks.map(n=>new Option(n,n)));await usage()})();
 tick();setInterval(tick,1000);document.onvisibilitychange=tick;
 </script>
 </html>

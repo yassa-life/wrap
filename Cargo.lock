@@ -5267,6 +5267,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wrap-camera"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "wrap-desktop"
 version = "0.1.0"
 dependencies = [

@@ -68,7 +68,7 @@ class LaptopWidget : Widget(R.layout.widget_laptop) {
         return when (a) {
             "lock", "ring", "ping" -> PendingIntent.getForegroundService(c, code, Intent(c, LinkService::class.java).setAction(a), fixed)
             "unlock" -> page(Intent(c, UnlockActivity::class.java)); "clipboard" -> page(Intent(c, ClipActivity::class.java)); "tether" -> page(Intent("android.settings.TETHER_SETTINGS"))
-            else -> open(c, when (a) { "send_files" -> "files"; "touchpad" -> "control"; "usb", "webcam" -> "access"; else -> a })
+            else -> open(c, when (a) { "send_files" -> "files"; "touchpad" -> "control"; "usb" -> "access"; else -> a })
         }
     }
 }

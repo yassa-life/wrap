@@ -36,6 +36,17 @@ pub extern "system" fn Java_app_wrap_link_Core_start(mut env: JNIEnv, _: JClass,
     give(&env, r.err().unwrap_or_default())
 }
 
+/// Whether the laptop waits for a camera picture right now.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_wrap_link_Core_wanted(_: JNIEnv, _: JClass) -> jni::sys::jboolean {
+    CORE.get().is_some_and(|c| catch_unwind(AssertUnwindSafe(|| c.wanted())).unwrap_or(false)) as jni::sys::jboolean
+}
+/// One camera picture for the laptop: how far it has to be turned clockwise, then the JPEG.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_wrap_link_Core_show(env: JNIEnv, _: JClass, turn: jni::sys::jint, jpeg: jni::objects::JByteArray) {
+    if let (Some(c), Ok(b)) = (CORE.get(), env.convert_byte_array(&jpeg)) { let _ = catch_unwind(AssertUnwindSafe(|| c.show(serde_json::json!({"turn": turn}), b))); }
+}
+
 /// `{json}` as UTF-8, a zero byte, then the JPEG. Only the text when there is no new picture.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_wrap_link_Core_screen(mut env: JNIEnv, _: JClass, msg: JString) -> jni::sys::jbyteArray {

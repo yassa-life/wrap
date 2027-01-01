@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Wrap for Windows: tray icon plus a page on 127.0.0.1 that only this user's browser can use.
+mod camera;
 mod files;
 mod hand;
 mod unlock;
@@ -80,6 +81,9 @@ fn run(a: &App, m: Value) -> Value {
             Ok(t) => core(a, json!({"cmd":"clip","text":t,"secret":clipboard_is_private()})),
             Err(_) => json!({"err":"the clipboard has no text"}),
         },
+        "camera_info" => json!({"on": camera::installed()}),
+        "camera_setup" => unlock::elevated("--install-camera").map_or_else(|e| json!({"err": e}), |_| json!({"on": true})),
+        "camera_off" => unlock::elevated("--remove-camera").map_or_else(|e| json!({"err": e}), |_| json!({"on": false})),
         "unlock_info" => json!({"on": unlock::is_on()}),
         "unlock_setup" => unlock::set_up().map_or_else(|e| json!({"err": e}), |_| json!({"on": true})),
         "unlock_off" => unlock::turn_off().map_or_else(|e| json!({"err": e}), |_| json!({"on": false})),
@@ -192,7 +196,7 @@ fn icon() -> tray_icon::Icon {
 fn main() {
     // Without this, Windows reports a scaled-down screen and the phone would get a blurry picture.
     unsafe { let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
-    if let Some(done) = std::env::args().nth(1).and_then(|a| unlock::admin(&a)) { std::process::exit(!done as i32); }
+    if let Some(done) = std::env::args().nth(1).and_then(|a| unlock::admin(&a).or_else(|| camera::admin(&a))) { std::process::exit(!done as i32); }
     let home = PathBuf::from(std::env::var_os("USERPROFILE").expect("USERPROFILE"));
     let data = std::env::var_os("WRAP_DATA").map(PathBuf::from).unwrap_or_else(|| home.join(".wrap"));
     let token_file = data.join("page-token");
@@ -216,10 +220,12 @@ fn main() {
     };
     let saved: Value = serde_json::from_str(&core.call(r#"{"cmd":"setting","k":"ui_files_extra"}"#)).unwrap_or_default();
     let shared = Arc::new(Mutex::new(saved["v"].as_str().unwrap_or("").to_string())); let now = shared.clone();
-    core.on_hand(Box::new(move |op, m| if op.starts_with("unlock") { unlock::act(op, m) } else if op.starts_with("files_") { let l = now.lock().unwrap().clone(); files::act(op, m, &files::roots(&l)) } else { hand::act(op, m) }));
+    core.on_hand(Box::new(move |op, m| if op.starts_with("unlock") { unlock::act(op, m) } else if op.starts_with("cam_") { camera::act(op, m) } else if op.starts_with("files_") { let l = now.lock().unwrap().clone(); files::act(op, m, &files::roots(&l)) } else { hand::act(op, m) }));
     let token = random_hex(24);
     let _ = std::fs::write(&token_file, &token);
     let app = Arc::new(App { core, token: token.clone(), last_clip: Default::default(), notice: Default::default(), shared });
+    let eye = app.clone();
+    let _ = camera::LOOK.set(Box::new(move |p| eye.core.look(p)));
     let (a, b) = (app.clone(), app.clone());
     std::thread::spawn(move || watch_events(a));
     std::thread::spawn(move || watch_clipboard(b));
