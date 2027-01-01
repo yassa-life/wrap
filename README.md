@@ -243,7 +243,8 @@ sideload it.
 - The release APK is **signed with a debug key** for easy sideloading — it is not
   a Play Store build. Replace the signing config with your own upload key before
   distributing it anywhere.
-- The Windows side is the `Wrap.exe` you build from `desktop/` (see below).
+- The Windows side is `Wrap-*.exe` on the same page, or build it from `desktop/`
+  (see below).
 
 ## Repository layout
 
@@ -292,7 +293,9 @@ The APK is written to
 `android/local.properties` at your SDK with `sdk.dir=...`.
 
 > **CI:** [`.github/workflows/android.yml`](.github/workflows/android.yml) runs
-> exactly these steps on every push and attaches the APK to tagged releases.
+> exactly these steps on every push. After a push to `main` it asks the owner for
+> the version name in an issue, which GitHub also emails. Answering `Wrap 1.0`
+> releases that build under this name, marked as the latest.
 
 ## First run
 

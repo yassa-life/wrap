@@ -68,7 +68,7 @@ jobs:
       - name: Rename APK
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk \
-             Wrap-${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}-arm64-v8a.apk
+             Wrap-${{ github.ref_type == 'tag' && github.ref_name || 'main' }}-arm64-v8a.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -117,7 +117,7 @@ jobs:
 
       - name: Name exe
         shell: bash
-        run: cp target/release/Wrap.exe "Wrap-${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}-windows-x64.exe"
+        run: cp target/release/Wrap.exe "Wrap-${{ github.ref_type == 'tag' && github.ref_name || 'main' }}-windows-x64.exe"
 
       - name: Upload exe artifact
         uses: actions/upload-artifact@v4
@@ -126,11 +126,10 @@ jobs:
           path: Wrap-*.exe
           if-no-files-found: error
 
-  # One place that publishes, after both builds succeed, so the two jobs never race on the release.
-  # Push to main -> rolling "nightly" prerelease; push a v* tag -> a proper versioned release.
+  # A v* tag pushed by hand becomes a release at once. For a push to main, see "ask".
   release:
     needs: [build, desktop]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - name: Download built binaries
@@ -142,17 +141,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -e
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-            gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
-              || gh release create "$TAG" --repo "$REPO" --title "Wrap ${TAG#v}" --generate-notes --latest
-            gh release upload "$TAG" dist/*/Wrap-* --clobber --repo "$REPO"
-          else
-            # Replace the rolling prerelease (and move its tag to this commit) every main build.
-            gh release delete nightly --repo "$REPO" --cleanup-tag --yes 2>/dev/null || true
-            gh release create nightly --repo "$REPO" --title "Wrap (latest main build)" --prerelease \
-              --target "$GITHUB_SHA" --notes "Automatic build of commit ${GITHUB_SHA:0:7}. Debug-signed; for testing." \
-              dist/*/Wrap-*
-          fi
+          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$REPO" --title "Wrap ${TAG#v}" --generate-notes --latest
+          gh release upload "$TAG" dist/*/Wrap-* --clobber --repo "$REPO"
+
+  # Asks the owner for the version name in an issue, which GitHub also sends by email. The answer starts release.yml.
+  # An unanswered question is moved to the newest build, so there is one email and not one for every push.
+  ask:
+    needs: [build, desktop]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Ask for the version name
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.run_id }}
+        run: |
+          set -e
+          body="@$OWNER a new build of Wrap is ready. What should this version be called?
+
+          Reply with only the version, for example \`Wrap 1.0\`. You can answer this email or write a comment here. It is then released under that name and marked as the latest.
+
+          Build: $RUN"
+          open=$(gh issue list --repo "$REPO" --state open --app github-actions --json number,title --jq '[.[] | select(.title == "Name this Wrap release")][0].number // empty')
+          if [ -n "$open" ]; then gh issue edit "$open" --repo "$REPO" --body "$body"
+          else gh issue create --repo "$REPO" --title "Name this Wrap release" --assignee "$OWNER" --body "$body"; fi

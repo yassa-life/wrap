@@ -1,0 +1,47 @@
+name: Release
+
+# The owner answers "Name this Wrap release", by email or on GitHub, and the build it asks about is released under that name.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: read     # to fetch the built files
+  contents: write   # to publish the release
+  issues: write     # to answer and close the question
+
+concurrency: release
+
+jobs:
+  release:
+    # Anyone can comment in a public repository, so only the owner's answer to our own question counts.
+    if: >-
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.issue.user.login == 'github-actions[bot]' &&
+      github.event.issue.title == 'Name this Wrap release' &&
+      github.event.issue.state == 'open'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Release under the name in the answer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          ANSWER: ${{ github.event.comment.body }}
+        run: |
+          set -e
+          say() { gh issue comment "$ISSUE" --body "$1"; }
+          # Only the first line with text: an email can have a signature and the question below it.
+          v=$(printf '%s\n' "$ANSWER" | tr -d '\r' | grep -m1 '[^[:space:]]' | sed -nE 's/^[[:space:]]*(wrap[[:space:]]*)?v?([0-9]+(\.[0-9]+){0,2})[[:space:]]*$/\2/Ip')
+          if [ -z "$v" ]; then say "That is not a version name I can use. Reply with only the version, for example \`Wrap 1.0\`."; exit 0; fi
+          used=$(gh release list --limit 1000 --json name --jq '.[].name')
+          if printf '%s\n' "$used" | grep -qxF "Wrap $v" || gh api "repos/$GH_REPO/git/ref/tags/v$v" >/dev/null 2>&1; then say "Wrap $v already exists. Reply with another version."; exit 0; fi
+
+          run=$(gh issue view "$ISSUE" --json body --jq .body | tr -d '\r' | sed -nE 's/^Build: ([0-9]+)$/\1/p')
+          sha=$(gh run view "$run" --json headSha --jq .headSha)
+          gh run download "$run" --dir dist
+          mv dist/wrap-apk/Wrap-*.apk "Wrap-$v-arm64-v8a.apk"
+          mv dist/wrap-exe/Wrap-*.exe "Wrap-$v-windows-x64.exe"
+          gh release create "v$v" --title "Wrap $v" --target "$sha" --generate-notes --latest "Wrap-$v-arm64-v8a.apk" "Wrap-$v-windows-x64.exe"
+          say "Wrap $v is released and marked as the latest: https://github.com/$GH_REPO/releases/tag/v$v"
+          gh issue close "$ISSUE"
