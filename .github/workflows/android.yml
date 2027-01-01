@@ -68,7 +68,7 @@ jobs:
       - name: Rename APK
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk \
-             Wrap-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}-arm64-v8a.apk
+             Wrap-${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}-arm64-v8a.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -76,19 +76,6 @@ jobs:
           name: wrap-apk
           path: Wrap-*.apk
           if-no-files-found: error
-
-      - name: Publish APK to release
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="${{ github.ref_name }}"
-          REPO="${{ github.repository }}"
-          # Create the release on first sight of the tag, then attach (or replace) the APK.
-          # `|| true` on create tolerates the race with the desktop job creating it first.
-          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$REPO" --title "Wrap ${TAG#v}" --generate-notes || true
-          gh release upload "$TAG" Wrap-*.apk --clobber --repo "$REPO"
 
   desktop:
     runs-on: windows-latest
@@ -130,7 +117,7 @@ jobs:
 
       - name: Name exe
         shell: bash
-        run: cp target/release/Wrap.exe "Wrap-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}-windows-x64.exe"
+        run: cp target/release/Wrap.exe "Wrap-${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}-windows-x64.exe"
 
       - name: Upload exe artifact
         uses: actions/upload-artifact@v4
@@ -139,14 +126,33 @@ jobs:
           path: Wrap-*.exe
           if-no-files-found: error
 
-      - name: Publish exe to release
-        if: github.ref_type == 'tag'
-        shell: bash
+  # One place that publishes, after both builds succeed, so the two jobs never race on the release.
+  # Push to main -> rolling "nightly" prerelease; push a v* tag -> a proper versioned release.
+  release:
+    needs: [build, desktop]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: dist        # -> dist/wrap-apk/Wrap-*.apk, dist/wrap-exe/Wrap-*.exe
+
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          TAG="${{ github.ref_name }}"
-          REPO="${{ github.repository }}"
-          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$REPO" --title "Wrap ${TAG#v}" --generate-notes || true
-          gh release upload "$TAG" Wrap-*.exe --clobber --repo "$REPO"
+          set -e
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+            gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
+              || gh release create "$TAG" --repo "$REPO" --title "Wrap ${TAG#v}" --generate-notes --latest
+            gh release upload "$TAG" dist/*/Wrap-* --clobber --repo "$REPO"
+          else
+            # Replace the rolling prerelease (and move its tag to this commit) every main build.
+            gh release delete nightly --repo "$REPO" --cleanup-tag --yes 2>/dev/null || true
+            gh release create nightly --repo "$REPO" --title "Wrap (latest main build)" --prerelease \
+              --target "$GITHUB_SHA" --notes "Automatic build of commit ${GITHUB_SHA:0:7}. Debug-signed; for testing." \
+              dist/*/Wrap-*
+          fi
