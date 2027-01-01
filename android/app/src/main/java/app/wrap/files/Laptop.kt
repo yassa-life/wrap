@@ -67,7 +67,13 @@ fun LaptopFiles() {
         rows = emptyList(); busy = true; why = null
         runCatching {
             // shortcut: the first linked laptop that is on, let the owner choose when someone links two
-            peer = Core.ask("status").getJSONArray("peers").objects().firstOrNull { it.getBoolean("online") }?.getString("id") ?: throw app.wrap.link.WrapError("Your laptop is offline.")
+            // A phone that changes network loses the laptop for a few seconds, so keep looking.
+            while (true) {
+                peer = Core.ask("status").getJSONArray("peers").objects().firstOrNull { it.getBoolean("online") }?.getString("id") ?: ""
+                if (peer.isNotEmpty()) break
+                busy = false; why = "Your laptop is offline. This page opens by itself once it is back."; kotlinx.coroutines.delay(2000)
+            }
+            busy = true; why = null
             var from = 0
             while (from >= 0) { val r = Core.ask("files_list", "peer" to peer, "path" to (at.lastOrNull()?.second ?: ""), "from" to from); rows = rows + r.getJSONArray("items").objects(); from = r.optInt("more", -1) }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; why = it.message ?: "That did not work" }
