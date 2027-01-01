@@ -55,7 +55,7 @@ pub fn act(op: &str, m: &Value, roots: &[PathBuf]) -> Answer {
         "files_thumb" => {
             let p = allowed(m["path"].as_str().unwrap_or(""), roots)?;
             let look = fs::metadata(&p).is_ok_and(|d| d.is_file() && d.file_attributes() & ONLINE == 0) && p.extension().is_some_and(|e| PICTURES.contains(&e.to_string_lossy().to_lowercase().as_str()));
-            Ok((json!({}), if look { thumb(&p, m["px"].as_u64().unwrap_or(160).clamp(32, 512) as i32).unwrap_or_default() } else { vec![] }))
+            Ok((json!({}), if look { thumb(&p, m["px"].as_u64().unwrap_or(160).clamp(32, 1600) as i32).unwrap_or_default() } else { vec![] }))
         }
         // The engine puts these in the queue, for the phone that asked.
         "files_get" => {
@@ -153,6 +153,8 @@ mod tests {
         let d = temp("pic"); let p = d.join("a.jpg");
         jpeg_encoder::Encoder::new_file(&p, 90).unwrap().encode(&vec![200u8; 800 * 600 * 3], 800, 600, jpeg_encoder::ColorType::Rgb).unwrap();
         let (_, b) = act("files_thumb", &json!({"path": p, "px": 160}), &[d.clone()]).unwrap();
-        assert_eq!(b.get(..2), Some(&[0xFF, 0xD8][..])); let _ = fs::remove_dir_all(d);
+        assert_eq!(b.get(..2), Some(&[0xFF, 0xD8][..]));
+        let (_, large) = act("files_thumb", &json!({"path": p, "px": 1280}), &[d.clone()]).unwrap();
+        assert!(large.len() > b.len(), "a preview has more detail"); let _ = fs::remove_dir_all(d);
     }
 }

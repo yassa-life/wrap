@@ -492,10 +492,10 @@ impl Core {
     pub fn on_hand(&self, f: Box<Hand>) {
         let _ = self.i.hand.set(f);
     }
-    /// A small picture of one of the other device's files, empty if it has none.
+    /// A picture of one of the other device's files, empty if it has none. On mobile data only when its owner `asked` for this one.
     pub fn thumb(&self, m: &Value) -> Result<(Value, Vec<u8>), String> {
         let (p, c) = self.live(m)?;
-        if self.i.blocked(&p, &c) { return Ok((json!({}), vec![])); }
+        if m["asked"] != true && self.i.blocked(&p, &c) { return Ok((json!({}), vec![])); }
         self.block(picture(&c, json!({"t":"hand","op":"files_thumb","path":m["thumb"],"px":m["px"]})))
     }
     /// The other device's screen. `seen` is the `hash` of the last picture, so an unchanged screen costs almost nothing.

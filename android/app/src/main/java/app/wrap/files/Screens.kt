@@ -59,6 +59,20 @@ fun FilesScreen() {
     }
 }
 
+/** How files are shown: 0 as a list, 1 and 2 as small and large pictures. Remembered, and the same for the phone and the laptop. */
+@Composable
+internal fun viewSetting(): MutableIntState {
+    val view = remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { runCatching { view.intValue = Core.ask("setting", "k" to "ui_view").optString("v").toIntOrNull()?.coerceIn(0, 2) ?: 0 } }
+    return view
+}
+@Composable
+internal fun ViewChip(view: MutableIntState) {
+    val nav = LocalNav.current
+    AssistChip({ view.intValue = (view.intValue + 1) % 3; nav.act { Core.ask("setting", "k" to "ui_view", "v" to "${view.intValue}") } }, { Text(listOf("View: list", "View: medium", "View: large")[view.intValue]) })
+}
+internal fun cells(view: Int) = when (view) { 0 -> GridCells.Fixed(1); 1 -> GridCells.Adaptive(100.dp); else -> GridCells.Adaptive(160.dp) }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhoneFiles() {
@@ -81,8 +95,7 @@ private fun PhoneFiles() {
     val list = hits.rows
     val change = { done: String, f: () -> Unit -> nav.act(done) { withContext(Dispatchers.IO) { f() }; picked = emptySet(); tick++; index.refresh(true) } }
     var asking by remember { mutableStateOf<Pair<List<File>, Boolean>?>(null) }; var photo by remember { mutableStateOf<File?>(null) }
-    var view by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { runCatching { view = Core.ask("setting", "k" to "ui_view").optString("v").toIntOrNull()?.coerceIn(0, 2) ?: 0 } }
+    val shown = viewSetting(); val view by shown
     if (showIndex) IndexAsk(index, { showIndex = false }) { dir = ROOT; find = it; order = if (it.age != Age.ANY) Order.NEW else Order.LARGE; showIndex = false }
     asking?.let { (f, mv) -> SendAsk(f, mv, { asking = null }) { picked = emptySet() } }
     photo?.let { f -> PhotoView(f, { photo = null }, { asking = listOf(f) to false; photo = null }) { runCatching { openFile(c, f) }.onFailure { nav.say("No app can open this file") } } }
@@ -108,12 +121,12 @@ private fun PhoneFiles() {
             Act("Trash") { val p = picked; change("Moved to trash. Restore it from Cleaner.") { val t = Trash(ROOT); val now = System.currentTimeMillis(); p.forEach { t.put(it, now) } } }
         } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(hidden, { hidden = !hidden }, { Text("Hidden items") }); AssistChip({ ask = Triple("New folder", "") { n -> change("Folder created") { if (!File(dir, n).mkdir()) throw WrapError("Could not create that folder") } } }, { Text("New folder") })
-            AssistChip({ view = (view + 1) % 3; nav.act { Core.ask("setting", "k" to "ui_view", "v" to "$view") } }, { Text(listOf("View: list", "View: medium", "View: large")[view]) })
+            ViewChip(shown)
             clip?.let { (files, cut) -> AssistChip({ clip = null; val d = dir; change(if (cut) "Moved" else "Copied") {
                 files.forEach { f -> if (d.canonicalFile.startsWith(f.canonicalFile)) throw WrapError("A folder cannot go inside itself"); val to = freeName(d, f.name)
                     if (cut) { if (f.parentFile != d && !f.renameTo(to)) throw WrapError("Could not move ${f.name}") } else if (!f.copyRecursively(to)) throw WrapError("Could not copy ${f.name}") } } }, { Text("Paste ${files.size}") }) }
         }
-        LazyVerticalGrid(when (view) { 0 -> GridCells.Fixed(1); 1 -> GridCells.Adaptive(100.dp); else -> GridCells.Adaptive(160.dp) }, Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(if (view == 0) 0.dp else 8.dp)) {
+        LazyVerticalGrid(cells(view), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(if (view == 0) 0.dp else 8.dp)) {
             if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Note(if (!find.on) "This folder is empty, or only has hidden items." else if (at == 0L && busy) "Making the index. The first time takes a little longer." else "Nothing found.", Modifier.padding(vertical = 20.dp)) }
             items(list, key = { it.file.path }) { r ->
                 val on = r.file in picked; val flip = { picked = if (on) picked - r.file else picked + r.file }
@@ -136,7 +149,7 @@ private fun PhoneFiles() {
 }
 
 @Composable
-private fun <T> Choice(all: List<T>, at: T, label: (T) -> String, pick: (T) -> Unit) {
+internal fun <T> Choice(all: List<T>, at: T, label: (T) -> String, pick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         FilterChip(at != all[0], { open = true }, { Text(label(at)) })

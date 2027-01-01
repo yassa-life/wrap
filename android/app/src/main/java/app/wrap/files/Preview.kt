@@ -50,7 +50,9 @@ internal val VIDEOS = setOf("mp4", "mkv", "webm", "3gp", "mov", "m4v")
 internal val SOUNDS = setOf("mp3", "m4a", "flac", "ogg", "opus", "wav", "aac")
 fun isPhoto(f: File) = f.extension.lowercase() in PHOTOS
 
-internal val made = object : LruCache<String, ImageBitmap>(32_000) { override fun sizeOf(k: String, v: ImageBitmap) = v.width * v.height / 256 } // KB
+/** Pictures in memory only, never on the phone's storage. */
+internal class Pictures : LruCache<String, ImageBitmap>(32_000) { override fun sizeOf(k: String, v: ImageBitmap) = v.width * v.height / 256 } // KB
+private val made = Pictures()
 internal val slots = Semaphore(3) // enough to keep up with scrolling without filling memory
 
 private suspend fun makeThumb(c: Context, f: File, px: Int): ImageBitmap? = withContext(Dispatchers.IO) { slots.withPermit { runCatching {
@@ -86,17 +88,23 @@ fun PhotoView(f: File, close: () -> Unit, send: () -> Unit, open: () -> Unit) {
             b.asImageBitmap() to full
         }.getOrNull() }
     }
+    LargeView(pic?.first, "Opening", f.name, listOfNotNull(size(f.length()), pic?.second).joinToString(", "), close) { Act("Send to laptop", icon("send"), strong = true, onClick = send); Act("Open with", onClick = open) }
+}
+
+/** A picture over the whole screen with its name and buttons. `wait` is shown until there is a picture. */
+@Composable
+internal fun LargeView(pic: ImageBitmap?, wait: String, name: String, about: String, close: () -> Unit, buttons: @Composable () -> Unit) {
     var zoom by remember { mutableFloatStateOf(1f) }; var at by remember { mutableStateOf(Offset.Zero) }
     val move = rememberTransformableState { z, pan, _ -> zoom = (zoom * z).coerceIn(1f, 6f); at = if (zoom == 1f) Offset.Zero else at + pan * zoom }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = look.background) {
             Column(Modifier.safeDrawingPadding().padding(12.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().transformable(move), Alignment.Center) {
-                    pic?.let { Image(it.first, f.name, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = at.x; translationY = at.y }, contentScale = ContentScale.Fit) } ?: Note("Opening")
+                    pic?.let { Image(it, name, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = at.x; translationY = at.y }, contentScale = ContentScale.Fit) } ?: Note(wait)
                 }
-                Text(f.name, Modifier.padding(top = 10.dp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                Note(listOfNotNull(size(f.length()), pic?.second).joinToString(", "), Modifier.padding(bottom = 10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Act("Send to laptop", icon("send"), strong = true, onClick = send); Act("Open with", onClick = open); Act("Close", onClick = close) }
+                Text(name, Modifier.padding(top = 10.dp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Note(about, Modifier.padding(bottom = 10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons(); Act("Close", onClick = close) }
             }
         }
     }
