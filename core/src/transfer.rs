@@ -260,6 +260,14 @@ async fn receive_into(i: &Arc<Inner>, id: i64, dir: &Path, part: &Path, target: 
     let saved = async { f.flush().await?; f.sync_all().await }.await;
     let f = f.into_std().await;
     let hash = h.finalize();
+    // shortcut: noticed only after it arrived, let the sender name its checksum first if repeated large files cost too much time
+    let mut twin = None;
+    if hash == blake3::Hash::from_bytes(want) {
+        for p in names(target) {
+            let Ok(m) = fs::symlink_metadata(&p) else { break };
+            if m.is_file() && m.len() == size && hash_prefix(p.clone(), size).await.is_ok_and(|h| h.finalize() == hash) { twin = Some(p); break; }
+        }
+    }
     let done = saved.map_err(io).and_then(|_| {
         if hash != blake3::Hash::from_bytes(want) {
             drop(f);
@@ -272,8 +280,10 @@ async fn receive_into(i: &Arc<Inner>, id: i64, dir: &Path, part: &Path, target: 
         drop(f);
         let _one = FINALIZE.lock().unwrap_or_else(|e| e.into_inner());
         fs::create_dir_all(target.parent().unwrap_or(target)).map_err(io)?;
-        let to = free_name(target);
-        fs::rename(part, &to).map_err(io)?;
+        let to = match twin {
+            Some(same) => { fs::remove_file(part).map_err(io)?; same }
+            None => { let to = free_name(target); fs::rename(part, &to).map_err(io)?; to }
+        };
         let to = to.to_string_lossy().into_owned();
         i.db.received(id, &to, hash.to_hex().as_str()).map_err(|e| e.to_string())?;
         Ok(to)
@@ -288,10 +298,12 @@ async fn receive_into(i: &Arc<Inner>, id: i64, dir: &Path, part: &Path, target: 
 
 /// Never overwrites: "a.txt" becomes "a (1).txt" when taken.
 fn free_name(p: &Path) -> PathBuf {
+    names(p).find(|c| fs::symlink_metadata(c).is_err()).unwrap()
+}
+fn names(p: &Path) -> impl Iterator<Item = PathBuf> {
     let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (0..).map(|n| if n == 0 { p.to_path_buf() } else { p.with_file_name(format!("{stem} ({n}){ext}")) })
-        .find(|c| fs::symlink_metadata(c).is_err()).unwrap()
+    (0..).map(move |n| if n == 0 { p.to_path_buf() } else { p.with_file_name(format!("{stem} ({n}){ext}")) })
 }
 
 #[cfg(test)]

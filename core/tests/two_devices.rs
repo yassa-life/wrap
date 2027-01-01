@@ -140,6 +140,16 @@ fn pairs_moves_a_folder_and_shares_clipboard() {
     wait("told it was sent", || { let e = b.ok(json!({"cmd":"next_event","ms":200})); e["e"] == "sent" && e["path"].as_str().unwrap().ends_with("one.jpg") });
     assert_eq!(fs::read(a.dir.join("in/Photo backup/2027-01/one.jpg")).unwrap(), b"1");
     assert!(b.dir.join("one.jpg").exists(), "a copy keeps the original");
+    // The same picture again is kept once, another one with that name is kept next to it, and that one again is kept once too.
+    for (text, files) in [(b"1", 1), (b"2", 2), (b"2", 2), (b"1", 2)] {
+        let before = b.ok(json!({"cmd":"status"}))["counts"]["done"].as_u64().unwrap();
+        put(&b.dir.join("one.jpg"), text);
+        b.ok(json!({"cmd":"send","paths":[b.dir.join("one.jpg")],"into":"Photo backup/2027-01"}));
+        wait("sent again", || b.ok(json!({"cmd":"status"}))["counts"]["done"].as_u64().unwrap() > before);
+        assert_eq!(fs::read_dir(a.dir.join("in/Photo backup/2027-01")).unwrap().count(), files);
+    }
+    assert_eq!(fs::read(a.dir.join("in/Photo backup/2027-01/one.jpg")).unwrap(), b"1");
+    assert_eq!(fs::read(a.dir.join("in/Photo backup/2027-01/one (1).jpg")).unwrap(), b"2");
 
     a.ok(json!({"cmd":"clip","text":"héllo"}));
     wait("clip", || b.ok(json!({"cmd":"next_event","ms":200}))["text"] == "héllo");
