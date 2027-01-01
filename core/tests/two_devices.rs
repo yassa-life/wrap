@@ -107,6 +107,16 @@ fn pairs_moves_a_folder_and_shares_clipboard() {
     assert!(a.dir.join("in/Trip/.hidden").exists());
     assert!(!b.dir.join("Trip").exists(), "move removes the originals after confirmation, and the folders they leave empty");
 
+    put(&b.dir.join("one.jpg"), b"1");
+    for bad in [json!({"into":"../x"}), json!({"into":"x","move":true})] {
+        let mut m = json!({"cmd":"send","paths":[b.dir.join("one.jpg")]}); m.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(b.call(m)["err"].is_string(), "{bad}");
+    }
+    b.ok(json!({"cmd":"send","paths":[b.dir.join("one.jpg")],"into":"Photo backup/2027-01"}));
+    wait("told it was sent", || { let e = b.ok(json!({"cmd":"next_event","ms":200})); e["e"] == "sent" && e["path"].as_str().unwrap().ends_with("one.jpg") });
+    assert_eq!(fs::read(a.dir.join("in/Photo backup/2027-01/one.jpg")).unwrap(), b"1");
+    assert!(b.dir.join("one.jpg").exists(), "a copy keeps the original");
+
     a.ok(json!({"cmd":"clip","text":"héllo"}));
     wait("clip", || b.ok(json!({"cmd":"next_event","ms":200}))["text"] == "héllo");
     a.ok(json!({"cmd":"clip","text":"pw","secret":true}));

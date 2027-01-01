@@ -16,6 +16,7 @@ import android.content.Intent
 import android.os.PowerManager
 import android.provider.Settings
 import app.wrap.Header
+import app.wrap.files.BackupPanel
 import app.wrap.files.Thumb
 import java.io.File
 import app.wrap.LocalNav
@@ -74,6 +75,7 @@ fun LinkScreen(pairUri: MutableStateFlow<String?>) {
             }
         }
         item { AutoClip() }
+        if (peers.isNotEmpty()) item { BackupPanel() }
         item {
             val live = jobs.count { it.getString("state") in setOf("queued", "active", "waiting") }
             Row(verticalAlignment = Alignment.CenterVertically) {

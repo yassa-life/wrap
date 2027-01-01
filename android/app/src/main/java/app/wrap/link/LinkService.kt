@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.PersistableBundle
 import app.wrap.MainActivity
 import app.wrap.R
+import app.wrap.files.Backup
 import app.wrap.refreshWidgets
 import app.wrap.monitor.Span
 import app.wrap.monitor.loadData
@@ -44,7 +45,7 @@ class Restart : android.content.BroadcastReceiver() {
 class LinkService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var ringer: Ringer
-    private val onUnlock = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { thread { refreshWidgets(this@LinkService) } } }
+    private val onUnlock = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { Backup.look(); thread { refreshWidgets(this@LinkService) } } }
     @Volatile private var alive = true
     private lateinit var net: ConnectivityManager
 
@@ -84,6 +85,7 @@ class LinkService : Service() {
             net.registerDefaultNetworkCallback(watch)
             thread { watchClipboard() }
             thread { watchHotspot() }
+            thread { Backup.run(this) { alive } }
             while (alive) runCatching { Core.go("next_event", "ms" to 60000) }.onSuccess { if (it.has("e")) handle(it) }.onFailure { Thread.sleep(1000) }
         }
     }
@@ -115,7 +117,7 @@ class LinkService : Service() {
         }.onFailure { Thread.sleep(3000) }
     }
     override fun onDestroy() {
-        alive = false; capSaved.release()
+        alive = false; capSaved.release(); Backup.look()
         unregisterReceiver(onUnlock); ringer.stop()
         runCatching { net.unregisterNetworkCallback(watch) }
         super.onDestroy()
@@ -137,7 +139,8 @@ class LinkService : Service() {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
             }
             "ring" -> main.post { if (e.optBoolean("on", true)) ringer.start(act("quiet", 5)) else ringer.stop() }
-            "online" -> refreshWidgets(this)
+            "online" -> { Backup.look(); refreshWidgets(this) }
+            "sent" -> if (e.getString("path").startsWith(Backup.dir.path + "/")) Backup.look()
             "received" -> {
                 MediaScannerConnection.scanFile(this, arrayOf(e.getString("path")), null, null)
                 getSystemService(NotificationManager::class.java).notify(3, Notification.Builder(this, "events").setSmallIcon(R.drawable.mark)

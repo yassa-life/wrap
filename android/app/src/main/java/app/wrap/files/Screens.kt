@@ -40,13 +40,15 @@ import java.text.DateFormat
 import java.util.Date
 
 private val ROOT: File get() = Environment.getExternalStorageDirectory()
+/** The folder the Files page opens next, used once. */
+internal var startIn: File? = null
 
 private fun openFile(c: Context, f: File) {
     val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
     val u = FileProvider.getUriForFile(c, c.packageName + ".files", f)
     c.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), f.name))
 }
-private fun freeName(dir: File, name: String): File { val f = File(dir, name); var n = 1; var t = f; while (t.exists()) t = File(dir, "${f.nameWithoutExtension} (${n++})" + if (f.extension.isEmpty()) "" else ".${f.extension}"); return t }
+internal fun freeName(dir: File, name: String): File { val f = File(dir, name); var n = 1; var t = f; while (t.exists()) t = File(dir, "${f.nameWithoutExtension} (${n++})" + if (f.extension.isEmpty()) "" else ".${f.extension}"); return t }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -54,7 +56,7 @@ fun FilesScreen() {
     val c = LocalContext.current; val nav = LocalNav.current
     val ok = live(0, allFiles()) { allFiles() }.value
     if (!ok) return Page("Files") { NeedAccess("To browse, clean and send folders, Wrap needs \"All files access\". It is used only for what you choose here.", "Allow file access") { askAllFiles(c) } }
-    var dir by remember { mutableStateOf(ROOT) }; var hidden by remember { mutableStateOf(false) }
+    var dir by remember { mutableStateOf(startIn ?: ROOT).also { startIn = null } }; var hidden by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(setOf<File>()) }; var clip by remember { mutableStateOf<Pair<Set<File>, Boolean>?>(null) }; var tick by remember { mutableIntStateOf(0) }
     var ask by remember { mutableStateOf<Triple<String, String, (String) -> Unit>?>(null) }
     var find by remember { mutableStateOf(Find()) }; var order by remember { mutableStateOf(Order.NAME) }; var showIndex by remember { mutableStateOf(false) }

@@ -286,6 +286,20 @@ async fn answer(i: &Arc<Inner>, c: &Connection, peer: &str, t: &str, m: Value) -
     }
 }
 
+/// Every file behind a list of paths.
+fn listed(paths: &Value) -> Result<Vec<(String, String, u64)>, String> {
+    let mut files = vec![];
+    for p in paths.as_array().ok_or("nothing to send")? {
+        files.extend(transfer::walk(Path::new(p.as_str().ok_or("bad path")?))?);
+    }
+    if files.is_empty() { Err("there are no files in that selection".into()) } else { Ok(files) }
+}
+fn queue_up(i: &Inner, peer: &str, files: &[(String, String, u64)], mv: bool) -> Res {
+    let n = i.db.enqueue(peer, files, mv).map_err(txt)?;
+    i.wake.notify_one();
+    Ok(json!({"queued": n}))
+}
+
 fn clean_name(s: &str) -> String {
     let s: String = s.chars().filter(|c| !c.is_control()).take(40).collect();
     if s.trim().is_empty() { "Device".into() } else { s.trim().into() }
@@ -364,7 +378,7 @@ async fn run_queue(i: Arc<Inner>) {
                     let p = i.progress(j.id);
                     let r = transfer::send_file(&i, &c, &j, &p).await;
                     let _ = match r {
-                        Ok(()) => i.db.transition(j.id, &["active", "paused"], "done", ""),
+                        Ok(()) => { let r = i.db.transition(j.id, &["active", "paused"], "done", ""); i.event(json!({"e":"sent","path":j.path})); r }
                         Err(Fail::Stopped) => i.db.transition(j.id, &["active"], "queued", ""),
                         Err(Fail::Fatal(e)) => i.db.transition(j.id, &["active"], "failed", &e),
                         Err(Fail::Net(e)) => {
@@ -508,17 +522,14 @@ impl Core {
                 Ok(json!({"jobs": list}))
             }
             "send" => {
-                let peer = self.peer(m)?;
-                let mut files = vec![];
-                for p in m["paths"].as_array().ok_or("nothing to send")? {
-                    files.extend(transfer::walk(Path::new(p.as_str().ok_or("bad path")?))?);
+                let mut files = listed(&m["paths"])?;
+                if let Some(into) = m["into"].as_str() {
+                    // A move clears the folders it leaves empty, counted by the name used here, so it cannot have a made-up one.
+                    if m["move"] == true { return Err("choose copy to send into a folder".into()); }
+                    transfer::safe_rel(into)?;
+                    files.iter_mut().for_each(|f| f.1 = format!("{into}/{}", f.1));
                 }
-                if files.is_empty() {
-                    return Err("there are no files in that selection".into());
-                }
-                let n = i.db.enqueue(&peer, &files, m["move"] == true).map_err(txt)?;
-                i.wake.notify_one();
-                Ok(json!({"queued": n}))
+                queue_up(i, &self.peer(m)?, &files, m["move"] == true)
             }
             op @ ("pause" | "resume" | "cancel") => {
                 let id = m["id"].as_i64();

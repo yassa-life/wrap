@@ -59,6 +59,22 @@ class LogicTest {
         assertEquals(rows, arrange(rows, listOf("a", "c"))); assertEquals(rows, arrange(rows, emptyList()))
         assertEquals("moving changes places with the chosen row above", listOf("c", "b", "a", "d"), arrange(rows, listOf("c", "a")))
     }
+    @Test fun backupMovesOnlyWhatArrived() {
+        val b = app.wrap.files.Backup; val n = app.wrap.files.Backup.Next::class.java.enumConstants!!; val (send, wait, done) = n
+        assertEquals(send, b.next(10, 5_000, 90_000, null))
+        for (s in listOf("queued", "active", "waiting", "paused", "failed", "cancelled")) assertEquals(s, wait, b.next(10, 5_000, 90_000, s, 10, 20))
+        assertEquals(done, b.next(10, 5_000, 90_000, "done", 10, 20))
+        assertEquals("edited after it was queued", send, b.next(10, 25_000, 90_000, "done", 10, 20))
+        assertEquals("another size", send, b.next(11, 5_000, 90_000, "done", 10, 20))
+        assertEquals("a wrong clock must not send it forever", done, b.next(10, 99_000, 90_000, "done", 10, 20))
+    }
+    @Test fun backupSkipsHiddenAndCopied() {
+        val d = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            for (f in listOf("a.jpg", "Trip/b.jpg", ".pending-1-c.jpg", ".trashed-1-d.jpg", "Copied/e.jpg", ".x/f.jpg")) java.io.File(d, f).apply { parentFile!!.mkdirs(); writeText("x") }
+            assertEquals(setOf("a.jpg", "b.jpg"), app.wrap.files.Backup.inside(d, java.io.File(d, "Copied")).map { it.name }.toSet())
+        } finally { d.deleteRecursively() }
+    }
     @Test fun buttonsMatchTheEngine() {
         val names = Regex("ACTIONS: \\[&str; \\d+] = \\[(.*?)];").find(java.io.File("../../core/src/wrap.rs").readText())!!.groupValues[1].split(", ").map { it.trim('"') }
         assertEquals("the engine refuses a design with a button it does not know", names.toSet(), ACTIONS.keys)
