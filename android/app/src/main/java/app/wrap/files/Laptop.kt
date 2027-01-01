@@ -107,6 +107,7 @@ fun LaptopFiles() {
         val pic by produceState<ImageBitmap?>(null, path) { value = picture(peer, path, 1280, true); if (value == null) wait = "No preview for this file" }
         LargeView(pic, wait, r.getString("name"), size(r.getLong("size")) + if (ending(r) in VIDEOS) ", one picture from the video" else ", preview", { view = null }) { Act("Download", icon("send"), strong = true) { view = null; get(listOf(path)) } }
     }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current; LaunchedEffect(at) { focus.clearFocus() } // the keyboard would cover the folder that was just opened
     BackHandler(picked.isNotEmpty() || at.isNotEmpty()) { if (picked.isNotEmpty()) picked = emptySet() else at = at.dropLast(1) }
     Column(Modifier.fillMaxSize().padding(horizontal = look.gap)) {
         Header(if (picked.isNotEmpty()) "${picked.size} chosen" else at.lastOrNull()?.first ?: "Laptop files", if (picked.isNotEmpty() || at.isNotEmpty()) ({ if (picked.isNotEmpty()) picked = emptySet() else at = at.dropLast(1) }) else null) {

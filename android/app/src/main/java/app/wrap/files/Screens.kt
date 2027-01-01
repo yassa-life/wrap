@@ -101,6 +101,7 @@ private fun PhoneFiles() {
     if (showIndex) IndexAsk(index, { showIndex = false }) { dir = ROOT; find = it; order = if (it.age != Age.ANY) Order.NEW else Order.LARGE; showIndex = false }
     asking?.let { (f, mv) -> SendAsk(f, mv, { asking = null }) { picked = emptySet() } }
     photo?.let { f -> PhotoView(f, { photo = null }, { asking = listOf(f) to false; photo = null }) { runCatching { openFile(c, f) }.onFailure { nav.say("No app can open this file") } } }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current; LaunchedEffect(dir) { focus.clearFocus() } // the keyboard would cover the folder that was just opened
     BackHandler(picked.isNotEmpty() || find.on || dir != ROOT) { when { picked.isNotEmpty() -> picked = emptySet(); find.on -> find = Find(); else -> dir = dir.parentFile ?: ROOT } }
     ask?.let { (title, start, then) -> var t by remember(title) { mutableStateOf(start) }
         AlertDialog({ ask = null }, { TextButton({ ask = null; then(t.trim()) }, enabled = t.isNotBlank() && '/' !in t && t.trim() !in setOf(".", "..")) { Text("OK") } }, dismissButton = { TextButton({ ask = null }) { Text("Cancel") } }, title = { Text(title) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) }) }
