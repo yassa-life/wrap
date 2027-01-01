@@ -102,6 +102,14 @@ fun AccessScreen() {
     }
 }
 
+/** Switches what the cable does, or opens the phone's own page for it. True when it was switched here. */
+suspend fun usbMode(c: Context, fn: String): Boolean {
+    if (Shell.state(c) != Shell.State.READY) { c.startActivity(Intent(if (fn == "ncm") "android.settings.TETHER_SETTINGS" else "android.settings.CONNECTED_DEVICES")); return false }
+    if (fn == "uvc" && Shell.run(c, "getprop ro.usb.uvc.enabled").trim() != "true") throw WrapError("This phone has no webcam mode")
+    val out = Shell.run(c, "svc usb setFunctions $fn")
+    if (out.contains("Exception", true) || out.contains("usage:", true)) throw WrapError("The phone refused that mode")
+    return true
+}
 @Composable
 fun UsbPanel() {
     val c = LocalContext.current
@@ -112,13 +120,8 @@ fun UsbPanel() {
         if (!ready) Note("Android only lets Wrap open the settings page. Tap USB there. With advanced access these buttons switch directly.", Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(10.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Charging only" to "", "File transfer" to "mtp", "USB tethering" to "ncm", "Photos" to "ptp", "MIDI" to "midi").forEach { (label, fn) ->
-                Act(label) {
-                    if (ready) nav.act("Switched to ${label.lowercase()}") {
-                        val out = Shell.run(c, "svc usb setFunctions $fn")
-                        if (out.contains("Exception", true) || out.contains("usage:", true)) throw WrapError("The phone refused that mode")
-                    } else c.startActivity(Intent(if (fn == "ncm") "android.settings.TETHER_SETTINGS" else "android.settings.CONNECTED_DEVICES"))
-                }
+            listOf("Charging only" to "", "File transfer" to "mtp", "USB tethering" to "ncm", "Webcam" to "uvc", "Photos" to "ptp", "MIDI" to "midi").forEach { (label, fn) ->
+                Act(label) { nav.act { if (usbMode(c, fn)) nav.say("Switched to ${label.lowercase()}") } }
             }
         }
     }

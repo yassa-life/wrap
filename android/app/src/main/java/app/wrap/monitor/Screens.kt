@@ -92,6 +92,7 @@ fun HomeScreen() {
                     "network" -> Act("Network", icon("network"), n == 0) { nav.go("network") }
                     "distance" -> Act("Distance", icon("distance"), n == 0) { nav.go("distance") }
                     "ping" -> Act("Ping laptop", icon("ping"), n == 0) { nav.act { nav.say(quick("ping")) } }
+                    "webcam" -> Act("Webcam", icon("webcam"), n == 0) { nav.act { if (usbMode(c, "uvc")) nav.say("Now choose this phone as the camera on the laptop") } }
                     "usb" -> Act("USB mode", icon("usb"), n == 0) { nav.go("access") }
                     "tether" -> Act("Hotspot", icon("tether"), n == 0) { c.startActivity(Intent("android.settings.TETHER_SETTINGS")) }
                     "cleaner" -> Act("Clean up", icon("cleaner"), n == 0) { nav.go("cleaner") }

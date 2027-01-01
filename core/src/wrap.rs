@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const CARDS: [&str; 6] = ["link", "data", "battery", "memory", "storage", "sensors"];
-pub const ACTIONS: [&str; 14] = ["lock", "unlock", "touchpad", "screen", "ring", "send_files", "clipboard", "ping", "usb", "tether", "cleaner", "safety", "network", "distance"];
+pub const ACTIONS: [&str; 15] = ["lock", "unlock", "touchpad", "screen", "ring", "send_files", "clipboard", "ping", "usb", "webcam", "tether", "cleaner", "safety", "network", "distance"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, deny_unknown_fields)]
