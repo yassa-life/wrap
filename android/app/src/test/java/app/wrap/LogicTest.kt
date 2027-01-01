@@ -76,9 +76,16 @@ class LogicTest {
         } finally { d.deleteRecursively() }
     }
     @Test fun buttonsMatchTheEngine() {
-        val names = Regex("ACTIONS: \\[&str; \\d+] = \\[(.*?)];").find(java.io.File("../../core/src/wrap.rs").readText())!!.groupValues[1].split(", ").map { it.trim('"') }
+        fun list(n: String) = Regex("$n: \\[&str; \\d+] = \\[(.*?)];").find(java.io.File("../../core/src/wrap.rs").readText())!!.groupValues[1].split(", ").map { it.trim('"') }
+        val names = list("ACTIONS")
+        assertEquals("the same for cards", list("CARDS"), CARDS.keys.toList()); assertEquals(list("CARDS"), app.wrap.theme.Look().cards)
         assertEquals("the engine refuses a design with a button it does not know", names.toSet(), ACTIONS.keys)
         assertTrue(app.wrap.theme.Look().actions.all { it in names })
+    }
+    @Test fun homeCardsStandInPairs() {
+        val rows = app.wrap.monitor.homeRows(listOf("data", "link", "battery", "wifi", "memory"))
+        assertEquals(listOf(listOf("data"), listOf("link"), listOf("battery", "wifi"), listOf("memory")), rows)
+        assertEquals(emptyList<List<String>>(), app.wrap.monitor.homeRows(emptyList()))
     }
     @Test fun typesOnlyWhatChanged() {
         assertEquals(0 to "o", typing("hell", "hello")); assertEquals(2 to "he", typing("say teh", "say the")); assertEquals(5 to "", typing("hello", ""))

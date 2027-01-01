@@ -33,15 +33,22 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import app.wrap.*
+import app.wrap.files.Backup
 import app.wrap.link.ClipActivity
 import app.wrap.link.Core
 import app.wrap.link.Unlock
 import app.wrap.link.objects
 import app.wrap.link.quick
 import app.wrap.link.routeText
+import app.wrap.net.bandOf
+import app.wrap.net.strength
+import app.wrap.net.wifiNow
 import app.wrap.power.*
 import app.wrap.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -100,43 +107,70 @@ fun HomeScreen() {
                 }
             }
         }
-        l.cards.forEach { card ->
-            when (card) {
-                "link" -> {
-                    val s by live(2000, null as org.json.JSONObject?) { Core.ask("status") }
-                    val p = s?.getJSONArray("peers")?.objects().orEmpty()
-                    Panel(onClick = { nav.go("link") }) {
-                        if (p.isEmpty()) Line("No laptop linked", "", "Tap to link one") else p.forEach { Line(it.getString("name"), if (it.getBoolean("online")) "${it.getInt("rtt")} ms" else "", routeText(it)) }
-                    }
-                }
-                "data" -> {
-                    val ok = live(0, false) { canReadUsage(c) }.value
-                    val r by live(60_000, null as DataReport?, ok) { if (ok) io { loadData(c, Span.DAY) } else null }
-                    Panel(onClick = { if (ok) nav.go("usage") else askUsage(c) }) {
-                        Title("Data today")
-                        if (!ok) Note("Tap to allow usage access")
-                        else { Big(size(r?.run { wifi + mobile + hotspot } ?: 0)); Note("Mobile ${size(r?.mobile ?: 0)}, hotspot ${size(r?.hotspot ?: 0)}") }
-                    }
-                }
-                "battery" -> {
-                    val b by live(2000, battery(c)) { battery(c) }
-                    Panel(onClick = { nav.go("usage") }) {
-                        Title("Battery"); Big("${b.level}%"); Meter(b.level / 100f, Modifier.padding(vertical = 8.dp))
-                        Note("%s, %.1f W, %.1f °C".format(if (b.charging) "Charging" else "In use", abs(b.watts), b.temp))
-                    }
-                }
-                "memory" -> { val m by live(3000, ram(c)) { ram(c) }; Panel(onClick = { nav.go("usage") }) { Title("Memory"); Big(size(m.used)); Meter(m.used.toFloat() / m.total, Modifier.padding(vertical = 8.dp)); Note("of ${size(m.total)}" + if (m.low) ". Running low." else "") } }
-                "storage" -> { val (t, f) = remember { storage() }; Panel(onClick = { nav.go("cleaner") }) { Title("Storage"); Big(size(f) + " free"); Meter((t - f).toFloat() / t, Modifier.padding(vertical = 8.dp)); Note("${size(t - f)} used of ${size(t)}") } }
-                "sensors" -> Panel(onClick = { nav.go("sensors") }) { val n = remember { c.getSystemService(android.hardware.SensorManager::class.java).getSensorList(android.hardware.Sensor.TYPE_ALL).size }; Line("Sensors", "$n", "Tap to view and test") }
-            }
-        }
+        for (row in homeRows(l.cards)) Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(l.gap)) { for (card in row) HomeCard(card, Modifier.weight(1f).fillMaxHeight()) }
     }
+}
+/** The laptop card is as wide as the page, the others stand in pairs. */
+fun homeRows(cards: List<String>): List<List<String>> = cards.fold(listOf<List<String>>()) { rows, c ->
+    val last = rows.lastOrNull()
+    if (c != "link" && last?.size == 1 && last[0] != "link") rows.dropLast(1) + listOf(last + c) else rows + listOf(listOf(c))
 }
 
 @Composable
+private fun Tile(title: String, big: String, note: String, modifier: Modifier, part: Float? = null, open: () -> Unit) = Panel(modifier, open) {
+    Title(title); Text(big, Modifier.padding(top = 2.dp), fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, style = numbers, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    part?.let { Meter(it, Modifier.padding(vertical = 6.dp)) }; Note(note)
+}
+
+@Composable
+private fun HomeCard(card: String, m: Modifier) {
+    val c = LocalContext.current; val nav = LocalNav.current
+    val usage = { tab: Int -> usageTab = tab; nav.go("usage") }
+    when (card) {
+        "link" -> {
+            val s by live(2000, null as org.json.JSONObject?) { Core.ask("status") }
+            val p = s?.getJSONArray("peers")?.objects().orEmpty()
+            Panel(m, { nav.go("link") }) {
+                if (p.isEmpty()) Line("No laptop linked", "", "Tap to link one") else p.forEach { Line(it.getString("name"), if (it.getBoolean("online")) "${it.getInt("rtt")} ms" else "", routeText(it)) }
+            }
+        }
+        "data" -> {
+            val ok = live(0, false) { canReadUsage(c) }.value
+            val r by live(60_000, null as Pair<DataReport, String?>?, ok) { if (ok) io { loadData(c, Span.DAY).let { d -> d to d.apps.maxByOrNull { it.total }?.let { appOf(c, it.uid).name } } } else null }
+            Tile("Data today", if (ok) size(r?.first?.run { wifi + mobile + hotspot } ?: 0) else "Not allowed", if (!ok) "Tap to allow usage access" else "Mobile ${size(r?.first?.mobile ?: 0)}" + (r?.second?.let { ". Most: $it" } ?: ""), m) { if (ok) usage(0) else askUsage(c) }
+        }
+        "screen_time" -> {
+            val ok = live(0, false) { canReadUsage(c) }.value
+            val r by live(60_000, 0L to null as String?, ok) { if (ok) io { val n = System.currentTimeMillis(); val l = screenTime(c, spanStart(Span.DAY, n), n)
+                l.sumOf { it.ms } to l.firstOrNull()?.let { runCatching { appOf(c, c.packageManager.getApplicationInfo(it.pkg, 0).uid).name }.getOrDefault(it.pkg) } } else 0L to null }
+            Tile("Screen time", if (ok) duration(r.first) else "Not allowed", if (!ok) "Tap to allow usage access" else r.second?.let { "Most: $it" } ?: "today", m) { if (ok) usage(1) else askUsage(c) }
+        }
+        "battery" -> { val b by live(2000, battery(c)) { battery(c) }; Tile("Battery", "${b.level}%", "%s, %.1f W, %.1f °C".format(if (b.charging) "Charging" else "In use", abs(b.watts), b.temp), m, b.level / 100f) { usage(2) } }
+        "memory" -> { val r by live(3000, ram(c)) { ram(c) }; Tile("Memory", size(r.used), "used of ${size(r.total)}" + if (r.low) ". Running low." else "", m, r.used.toFloat() / r.total) { usage(3) } }
+        "storage" -> { val (t, f) = live(30_000, storage()) { storage() }.value; Tile("Storage", size(f), "free of ${size(t)}" + if (f < t / 20) ". Nearly full, tap to clean." else "", m, (t - f).toFloat() / t) { nav.go("cleaner") } }
+        "wifi" -> {
+            val w by live(3000, null as Pair<String, String>?) { wifiNow(c)?.let { strength(it.rssi) to "${bandOf(it.frequency)}, ${it.linkSpeed} Mbps, ${it.rssi} dBm" } }
+            Tile("Wi-Fi", w?.first ?: "Not connected", w?.second ?: "Tap for network details", m) { nav.go("network") }
+        }
+        "backup" -> {
+            val r by live(10_000, null as Triple<Int, Int, Long>?) { io { if (Core.go("setting", "k" to "ui_backup").optString("v") == "1") Backup.inside(Backup.copied).let { Triple(Backup.inside(Backup.dir, Backup.copied).size, it.size, it.sumOf { f -> f.length() }) } else null } }
+            Tile("Photo backup", r?.let { if (it.first == 0) "Up to date" else "${it.first} waiting" } ?: "Off", r?.let { if (it.second == 0) "Nothing to free up" else "${it.second} copied, ${size(it.third)} can be freed" } ?: "Tap to copy a folder to the laptop", m) { nav.go("backup") }
+        }
+        "transfers" -> {
+            val n by live(3000, emptyMap<String, Int>()) { Core.ask("status").getJSONObject("counts").let { o -> o.keys().asSequence().associateWith { o.getInt(it) } } }
+            val left = listOf("queued", "active", "waiting", "paused").sumOf { n[it] ?: 0 }; val bad = n["failed"] ?: 0
+            Tile("Transfers", if (left == 0) "None left" else "$left to go", "${n["done"] ?: 0} done" + if (bad > 0) ", $bad failed" else "", m) { nav.go("link") }
+        }
+        "sensors" -> Tile("Sensors", "${remember { c.getSystemService(android.hardware.SensorManager::class.java).getSensorList(android.hardware.Sensor.TYPE_ALL).size }}", "Tap to view and test", m) { nav.go("sensors") }
+    }
+}
+
+/** The tab that the Usage page opens next, used once. */
+private var usageTab = 0
+@Composable
 fun UsageScreen() {
     val c = LocalContext.current
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(usageTab).also { usageTab = 0 } }
     val ok = live(0, canReadUsage(c)) { canReadUsage(c) }.value
     Column(Modifier.fillMaxSize().padding(horizontal = look.gap), Arrangement.spacedBy(look.gap)) {
         Header("Usage")

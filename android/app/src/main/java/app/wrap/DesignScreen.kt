@@ -23,7 +23,7 @@ import app.wrap.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val CARDS = linkedMapOf("link" to "Laptop link", "data" to "Data today", "battery" to "Battery", "memory" to "Memory", "storage" to "Storage", "sensors" to "Sensors")
+internal val CARDS = linkedMapOf("link" to "Laptop link", "data" to "Data today", "screen_time" to "Screen time", "battery" to "Battery", "wifi" to "Wi-Fi", "storage" to "Storage", "memory" to "Memory", "backup" to "Photo backup", "transfers" to "Transfers", "sensors" to "Sensors")
 /** The buttons of the home page and of the laptop widget. The same names are in core/src/wrap.rs. */
 internal val ACTIONS = linkedMapOf("lock" to "Lock laptop", "unlock" to "Unlock laptop", "touchpad" to "Touchpad", "screen" to "Laptop screen", "ring" to "Ring laptop", "send_files" to "Send files", "clipboard" to "Send clipboard", "ping" to "Ping laptop", "usb" to "USB mode", "webcam" to "Webcam", "tether" to "Hotspot", "cleaner" to "Clean up", "safety" to "Check apps", "network" to "Network", "distance" to "Distance")
 private val READY = listOf(Look(), Look("Slate", "dark", Color(0xFF7FB7E6), Color(0xFF15181D), Color(0xFF20252C), Color(0xFFEDEFF2), 6f, 10f), Look("Paper", "light", Color(0xFF1F6F54), Color(0xFFF3F4F1), Color(0xFFFFFFFF), Color(0xFF1C211E), 20f, 14f), Look("Contrast", "dark", Color(0xFFFFD400), Color(0xFF000000), Color(0xFF141414), Color(0xFFFFFFFF), 0f, 12f, 1.15f, "solid"))

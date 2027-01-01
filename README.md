@@ -60,7 +60,7 @@ code — they just wire different hardware to it.
 |---|---|---|
 | 📁 | **Send files both ways** | Share straight from the Android share sheet ("Send to laptop"), or push files/folders from the laptop. Transfers are chunked, checksummed, queued and **resumable**. |
 | 🗂️ | **Laptop files on the phone** | Browse the laptop's shared folders with previews, and download files or whole folders. Read-only, off by default, and it asks for your fingerprint. |
-| 🖼️ | **Photo backup folder** | Move photos to `Pictures/Laptop backup` and they are copied to the laptop by themselves, then moved to `Copied` once the checksum is confirmed. |
+| 🖼️ | **Photo backup folder** | Move photos to `Pictures/Laptop backup` and they are copied to the laptop by themselves, then moved to `Copied` once the checksum is confirmed. An exact copy that is already there is not stored twice. |
 | 📋 | **Clipboard sync** | Copy on one device, paste on the other. A Quick Settings tile sends the current clipboard in one tap; "secret" clips are flagged so they aren't kept. |
 | 🔓 | **Unlock the laptop** | Approve with a fingerprint on the phone to sign in to Windows — the password never leaves the laptop in the clear. |
 | 🖱️ | **Remote control** | Use the phone as a trackpad + keyboard, and view the laptop screen as a live JPEG stream that only redraws when it changes. |
@@ -198,8 +198,8 @@ screen; a fresh key is then minted for next time.
 The entire interface is described by a single readable JSON document shared by
 both devices (`core/src/wrap.rs`). It controls the theme (mode, accent,
 background/surface/text colours, corner radius, spacing, font scale, line vs solid
-icons) and which **cards** (`link`, `data`, `battery`, `memory`, `storage`,
-`sensors`) and **action buttons** (`lock`, `unlock`, `touchpad`, `screen`, `ring`,
+icons) and which **cards** (`link`, `data`, `screen_time`, `battery`,
+`wifi`, `storage`, `memory`, `backup`, `transfers`, `sensors`) and **action buttons** (`lock`, `unlock`, `touchpad`, `screen`, `ring`,
 `send_files`, `clipboard`, `ping`, `usb`, `webcam`, `tether`, `cleaner`,
 `safety`, `network`, `distance`) show up. It's strictly validated and versioned, so you can
 redesign your dashboard and beam it to the other device with one tap.

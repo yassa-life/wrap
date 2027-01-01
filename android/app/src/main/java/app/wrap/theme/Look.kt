@@ -35,7 +35,7 @@ data class Look(
     val name: String = "Default", val mode: String = "dark",
     val accent: Color = Color(0xFFF2B544), val background: Color = Color(0xFF11161C), val surface: Color = Color(0xFF1B232C), val text: Color = Color(0xFFEEF1F4),
     val radius: Float = 14f, val spacing: Float = 12f, val fontScale: Float = 1f, val icons: String = "line",
-    val cards: List<String> = listOf("link", "data", "battery", "memory", "storage", "sensors"),
+    val cards: List<String> = listOf("link", "data", "screen_time", "battery", "wifi", "storage", "memory", "backup", "transfers", "sensors"),
     val actions: List<String> = listOf("lock", "unlock", "touchpad", "clipboard", "send_files", "ring"),
 ) {
     val dim get() = lerp(background, text, 0.66f)

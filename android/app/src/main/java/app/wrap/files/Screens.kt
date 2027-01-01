@@ -42,6 +42,8 @@ import java.util.Date
 private val ROOT: File get() = Environment.getExternalStorageDirectory()
 /** The folder the Files page opens next, used once. */
 internal var startIn: File? = null
+/** Open the laptop's side next, used once. */
+internal var startOnLaptop = false
 
 private fun openFile(c: Context, f: File) {
     val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
@@ -52,7 +54,7 @@ internal fun freeName(dir: File, name: String): File { val f = File(dir, name); 
 
 @Composable
 fun FilesScreen() {
-    var side by remember { mutableIntStateOf(0) }
+    var side by remember { mutableIntStateOf(if (startOnLaptop) 1 else 0).also { startOnLaptop = false } }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(start = look.gap, end = look.gap, top = look.gap)) { Tabs(listOf("Phone", "Laptop"), side) { side = it } }
         if (side == 0) PhoneFiles() else LaptopFiles()
