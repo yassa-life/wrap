@@ -105,9 +105,10 @@ fun AccessScreen() {
 /** Switches what the cable does, or opens the phone's own page for it. True when it was switched here. */
 suspend fun usbMode(c: Context, fn: String): Boolean {
     if (Shell.state(c) != Shell.State.READY) { c.startActivity(Intent(if (fn == "ncm") "android.settings.TETHER_SETTINGS" else "android.settings.CONNECTED_DEVICES")); return false }
-    if (fn == "uvc" && Shell.run(c, "getprop ro.usb.uvc.enabled").trim() != "true") throw WrapError("This phone has no webcam mode")
     val out = Shell.run(c, "svc usb setFunctions $fn")
     if (out.contains("Exception", true) || out.contains("usage:", true)) throw WrapError("The phone refused that mode")
+    // Android hides from everyone whether a phone can be a webcam, so look if it became one.
+    if (fn == "uvc") { kotlinx.coroutines.delay(2500); if (!Shell.run(c, "svc usb getFunctions").contains("uvc")) throw WrapError("The phone did not become a webcam. Check the cable, or this phone may not support it.") }
     return true
 }
 @Composable
